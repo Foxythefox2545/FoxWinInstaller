@@ -281,6 +281,51 @@ class GitHubCreateRepositoryWorker(QThread):
 
 
 
+ANDROID_APK_WORKFLOW = """name: Build Android APK
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - "sonic4-1_android.zip"
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Set up Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v4
+      - name: Install Android SDK components
+        run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
+      - name: Extract Android project uploaded by FoxWin
+        run: unzip -o sonic4-1_android.zip -d .
+      - name: Set up Gradle 8.9
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+      - name: Build debug APK
+        working-directory: sonic4-1_android
+        run: gradle --no-daemon assembleDebug
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: FoxWin-Android-Debug-APK
+          path: sonic4-1_android/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+          retention-days: 14
+"""
+
+
 class GitHubUploadAndroidProjectWorker(QThread):
     uploaded = Signal(dict)
     failed = Signal(str)
@@ -347,6 +392,45 @@ class GitHubUploadAndroidProjectWorker(QThread):
             if len(owner_repo) != 2 or not all(owner_repo):
                 raise RuntimeError("The selected GitHub repository name is invalid.")
             api_path = "/".join(urllib.parse.quote(part, safe="") for part in owner_repo)
+            headers = {
+                "Accept": "application/vnd.github+json",
+                "Authorization": f"Bearer {self.access_token}",
+                "X-GitHub-Api-Version": "2022-11-28",
+                "User-Agent": "FoxWin-Installer",
+                "Content-Type": "application/json",
+            }
+
+            # Install/update the workflow in the destination repository first.
+            workflow_path = ".github/workflows/android-apk.yml"
+            workflow_url = f"{GITHUB_API_URL}/repos/{api_path}/contents/{urllib.parse.quote(workflow_path, safe='/')}?ref={urllib.parse.quote(self.branch, safe='')}"
+            workflow_sha = None
+            get_request = urllib.request.Request(workflow_url, headers=headers)
+            try:
+                with urllib.request.urlopen(get_request, timeout=30) as response:
+                    existing_workflow = json.loads(response.read().decode("utf-8"))
+                    workflow_sha = existing_workflow.get("sha")
+            except urllib.error.HTTPError as exc:
+                if exc.code != 404:
+                    raise
+
+            workflow_put_url = f"{GITHUB_API_URL}/repos/{api_path}/contents/{urllib.parse.quote(workflow_path, safe='/')}"
+            workflow_payload = {
+                "message": "Add FoxWin Android APK build workflow",
+                "content": base64.b64encode(ANDROID_APK_WORKFLOW.encode("utf-8")).decode("ascii"),
+                "branch": self.branch,
+            }
+            if workflow_sha:
+                workflow_payload["sha"] = workflow_sha
+            workflow_request = urllib.request.Request(
+                workflow_put_url,
+                data=json.dumps(workflow_payload).encode("utf-8"),
+                headers=headers,
+                method="PUT",
+            )
+            with urllib.request.urlopen(workflow_request, timeout=45) as response:
+                json.loads(response.read().decode("utf-8"))
+
+            # Upload the ZIP after the workflow exists. Its path alone triggers the build.
             remote_path = urllib.parse.quote("sonic4-1_android.zip", safe="")
             url = f"{GITHUB_API_URL}/repos/{api_path}/contents/{remote_path}"
             request = urllib.request.Request(
@@ -356,13 +440,7 @@ class GitHubUploadAndroidProjectWorker(QThread):
                     "content": base64.b64encode(archive_bytes).decode("ascii"),
                     "branch": self.branch,
                 }).encode("utf-8"),
-                headers={
-                    "Accept": "application/vnd.github+json",
-                    "Authorization": f"Bearer {self.access_token}",
-                    "X-GitHub-Api-Version": "2022-11-28",
-                    "User-Agent": "FoxWin-Installer",
-                    "Content-Type": "application/json",
-                },
+                headers=headers,
                 method="PUT",
             )
             with urllib.request.urlopen(request, timeout=90) as response:
