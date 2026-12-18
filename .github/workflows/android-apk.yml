@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
   push:
     paths:
-      - "sonic4-1_android/**"
+      - "sonic4-1_android.zip"
       - ".github/workflows/android-apk.yml"
 
 permissions:
@@ -28,6 +28,9 @@ jobs:
 
       - name: Install Android SDK components
         run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
+
+      - name: Extract Android project uploaded by FoxWin
+        run: unzip -o sonic4-1_android.zip -d .
 
       - name: Set up Gradle 8.9
         uses: gradle/actions/setup-gradle@v4
