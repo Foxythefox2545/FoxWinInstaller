@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import sys
+import webbrowser
 from pathlib import Path
 
 from PySide6.QtWidgets import (
@@ -96,6 +97,10 @@ class FoxWinWindow(QMainWindow):
         self.build_check_button.clicked.connect(self.check_android_build_readiness)
         self.build_check_button.setStyleSheet('QPushButton { background: #20d6b0; color: #061521; border: 0; border-radius: 8px; padding: 10px 14px; font-weight: 700; } QPushButton:hover { background: #65ebcd; }')
         build_actions.addWidget(self.build_check_button)
+        self.github_build_button = QPushButton("Build APK on GitHub")
+        self.github_build_button.clicked.connect(self.open_github_android_build)
+        self.github_build_button.setStyleSheet('QPushButton { background: #19bde8; color: #061521; border: 0; border-radius: 8px; padding: 10px 14px; font-weight: 700; } QPushButton:hover { background: #55d8f7; }')
+        build_actions.addWidget(self.github_build_button)
         build_actions.addStretch(1)
         panel_layout.addLayout(build_actions)
 
@@ -329,6 +334,23 @@ class FoxWinWindow(QMainWindow):
         self.summary.setText('Build prerequisites appear present. No APK was built.' if report.ready else str(len(report.blockers)) + ' build requirement(s) missing. No APK was built.')
         self._show_rows(rows)
         QMessageBox.information(self, 'Build readiness check complete', 'Saved BUILD_READINESS_REPORT.md.\n\n' + ('Basic prerequisites appear present.' if report.ready else str(len(report.blockers)) + ' requirement(s) are missing.') + ' FoxWin did not run Gradle, install tools, or create an APK.')
+
+    def open_github_android_build(self) -> None:
+        workflow_url = "https://github.com/Foxythefox2545/FoxWinInstaller/actions/workflows/android-apk.yml"
+        answer = QMessageBox.question(
+            self,
+            "Build APK on GitHub",
+            "FoxWin will open the GitHub Actions workflow page.\n\n"
+            "Before starting the build, make sure sonic4-1_android is committed "
+            "and pushed to the FoxWinInstaller repository.\n\n"
+            "On GitHub, choose 'Run workflow' to start the cloud build. "
+            "The APK will appear under Artifacts when the run succeeds.\n\n"
+            "Open the workflow page now?",
+            QMessageBox.Yes | QMessageBox.No,
+            QMessageBox.Yes,
+        )
+        if answer == QMessageBox.Yes:
+            webbrowser.open(workflow_url)
 
     def create_porting_workspace(self) -> None:
         if not self.current_path:
