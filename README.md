@@ -4,7 +4,7 @@ A PySide6-based Windows Phone package inspection and Android porting assistant.
 
 > **Important:** XAP and APPX packages are not Android APKs. FoxWin inspects package metadata and content to help plan a port or rebuild. It does not claim to convert arbitrary Windows Phone binaries into working Android apps.
 
-## Current milestone: 0.7.0 — Source Porting Assistant
+## Current milestone: 0.8.0 — Android Build Assistant
 
 - Open .xap, .appx, and .msix packages.
 - Inspect manifests, framework clues, binaries, UI files, resources, and dependencies.
@@ -16,6 +16,8 @@ A PySide6-based Windows Phone package inspection and Android porting assistant.
 - Scan authorized source folders for supported code and project files, with common build/cache folders excluded.
 - Detect cautious technology clues such as Silverlight, XNA/MonoGame, Unity, Unreal, Godot, and Android.
 - Generate a `SOURCE_PORTING_PLAN.md` with an inventory and practical Android rebuild checklist.
+- Check generated Android projects for required Gradle files, Java 17+, Gradle availability, Android SDK Platform 35, and Android build-tools.
+- Save a `BUILD_READINESS_REPORT.md` with missing prerequisites and next steps, without running a build or installing software.
 - Include Gradle project files, an Android manifest, a Java MainActivity, app resources, build notes, and selected assets.
 - Refuse non-empty destination folders and validate copied asset paths.
 - Never extract or execute Windows binaries.
@@ -39,6 +41,7 @@ python main.py
 4. Choose the porting workspace created in step 2.
 5. Choose a different empty folder for the Android project.
 6. Read the generated BUILDING.md and start rebuilding the original app's functionality in Java.\n7. Optionally select **Analyze source code** and choose a folder containing source code to create `SOURCE_PORTING_PLAN.md`.
+8. Select **Check Android build readiness**, choose the generated Android project folder, and optionally choose your Android SDK folder if it is not configured in environment variables.
 
 ## Android build requirements
 
@@ -60,6 +63,7 @@ core/
   compatibility.py
   port_workspace.py
   android_project.py
+  android_build_assistant.py
   game_porting.py
 tests/
   test_package_inspector.py
@@ -78,7 +82,8 @@ tests/
 4. PC-assisted porting workspace. **(Complete)**
 5. Android Java project scaffold generation. **(Complete)**
 6. Game asset inventory and heuristic engine clues. **(Current)**
-7. Source-level porting helpers and Android build integration.
+7. Source-level porting helpers. **(Complete)**
+8. Android build prerequisite checker. **(Current)**
 
 ## License
 
