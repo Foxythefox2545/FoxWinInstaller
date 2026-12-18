@@ -15,6 +15,7 @@ from core.compatibility import CompatibilityAdvisor
 from core.port_workspace import PortWorkspaceBuilder
 from core.android_project import AndroidProjectGenerator
 from core.game_porting import GamePortingAnalyzer
+from core.source_porting import SourcePortingAssistant
 
 
 class FoxWinWindow(QMainWindow):
@@ -28,6 +29,7 @@ class FoxWinWindow(QMainWindow):
         self.workspace_builder = PortWorkspaceBuilder()
         self.android_generator = AndroidProjectGenerator()
         self.game_analyzer = GamePortingAnalyzer()
+        self.source_assistant = SourcePortingAssistant()
         self.current_path: str | None = None
         self._build_ui()
 
@@ -66,7 +68,9 @@ class FoxWinWindow(QMainWindow):
         self.android_button.clicked.connect(self.generate_android_project)
         self.game_report_button = QPushButton("Analyze game project")
         self.game_report_button.clicked.connect(self.analyze_game_project)
-        for button in (self.open_button, self.analyze_button, self.port_button, self.workspace_button, self.android_button, self.game_report_button):
+        self.source_report_button = QPushButton("Analyze source code")
+        self.source_report_button.clicked.connect(self.analyze_source_code)
+        for button in (self.open_button, self.analyze_button, self.port_button, self.workspace_button, self.android_button, self.game_report_button, self.source_report_button):
             button.setStyleSheet(
                 "QPushButton { background: #19bde8; color: #061521; border: 0; "
                 "border-radius: 8px; padding: 10px 14px; font-weight: 700; }"
@@ -81,6 +85,7 @@ class FoxWinWindow(QMainWindow):
         actions.addWidget(self.workspace_button)
         actions.addWidget(self.android_button)
         actions.addWidget(self.game_report_button)
+        actions.addWidget(self.source_report_button)
         actions.addWidget(self.file_label, 1)
         panel_layout.addLayout(actions)
 
@@ -258,6 +263,37 @@ class FoxWinWindow(QMainWindow):
         QMessageBox.information(
             self, "Game analysis complete",
             "Saved GAME_PORTING_REPORT.md in the Android project folder."
+        )
+
+
+    def analyze_source_code(self) -> None:
+        source_folder = QFileDialog.getExistingDirectory(
+            self, "Select a folder containing authorized source code", str(Path.home())
+        )
+        if not source_folder:
+            return
+        try:
+            report = self.source_assistant.analyze(source_folder)
+            report_path = self.source_assistant.write_report(source_folder)
+        except (PackageInspectionError, OSError) as exc:
+            QMessageBox.warning(self, "Source analysis failed", str(exc))
+            return
+
+        rows = [
+            ("Source folder", str(report.source_root)),
+            ("Supported files inspected", str(report.files_scanned)),
+            ("Files skipped", str(report.skipped_count)),
+            ("Technology clues", "\\n".join(report.technology_clues)),
+            ("Project files", "\\n".join(report.project_files) or "None detected"),
+            ("Source inventory", "\\n".join(f"{ext}: {count}" for ext, count in report.extension_counts) or "None"),
+            ("Report saved", str(report_path)),
+        ]
+        rows.extend((f"Note {index + 1}", warning) for index, warning in enumerate(report.warnings))
+        self.summary.setText(f"Source analysis complete: {report.files_scanned} supported file(s) inspected.")
+        self._show_rows(rows)
+        QMessageBox.information(
+            self, "Source analysis complete",
+            "Saved SOURCE_PORTING_PLAN.md in the selected source folder."
         )
 
     def create_porting_workspace(self) -> None:
