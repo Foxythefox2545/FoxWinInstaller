@@ -465,8 +465,8 @@ class FoxWinWindow(QMainWindow):
         answer = QMessageBox.question(
             self,
             "Confirm repository creation",
-            f"Create the PUBLIC GitHub repository '{name}' under {self.github_username}?\n\n"
-            "FoxWin will create it with an initial README. You can change its visibility later on GitHub.",
+            f"Create the PRIVATE GitHub repository '{name}' under {self.github_username}?\n\n"
+            "FoxWin will create it with an initial README. It will remain private unless you change its visibility on GitHub.",
             QMessageBox.Yes | QMessageBox.No,
             QMessageBox.No,
         )
@@ -489,11 +489,11 @@ class FoxWinWindow(QMainWindow):
         self.github_status_label.setText(
             f"GitHub: {self.github_username} • {full_name}"
         )
-        self.summary.setText(f"Created and selected public repository: {full_name}")
+        self.summary.setText(f"Created and selected private repository: {full_name}")
         self._show_rows([
             ("GitHub account", self.github_username or ""),
             ("Created repository", full_name),
-            ("Visibility", "Public"),
+            ("Visibility", "Private"),
             ("Default branch", repository.get("default_branch", "main")),
             ("Description", repository.get("description") or "No description"),
             ("Next step", "Upload the Android project from FoxWin, then request its cloud APK build."),
@@ -532,8 +532,7 @@ class FoxWinWindow(QMainWindow):
             QMessageBox.information(
                 self,
                 "GitHub repositories",
-                "No public repositories were returned for this account. "
-                "Private repositories are not requested by this FoxWin version.",
+                "No repositories were returned for this account. Make sure FoxWin has permission to access your repositories.",
             )
             return
 
@@ -553,7 +552,7 @@ class FoxWinWindow(QMainWindow):
         chosen, accepted = QInputDialog.getItem(
             self,
             "Choose GitHub repository",
-            "Select a public repository for the next FoxWin publishing step:",
+            "Select a repository for the next FoxWin publishing step:",
             labels,
             labels.index(current_label) if current_label in labels else 0,
             False,
