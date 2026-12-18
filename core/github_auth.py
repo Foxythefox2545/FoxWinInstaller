@@ -396,6 +396,7 @@ class GitHubUploadAndroidProjectWorker(QThread):
         self.project_folder = project_folder
 
     def run(self) -> None:
+        stage = "validating the Android project folder"
         try:
             from pathlib import Path
 
@@ -458,6 +459,7 @@ class GitHubUploadAndroidProjectWorker(QThread):
                 "Content-Type": "application/json",
             }
 
+            stage = "installing the GitHub Actions workflow"
             # Install/update the workflow in the destination repository first.
             workflow_path = ".github/workflows/android-apk.yml"
             workflow_url = f"{GITHUB_API_URL}/repos/{api_path}/contents/{urllib.parse.quote(workflow_path, safe='/')}?ref={urllib.parse.quote(self.branch, safe='')}"
@@ -488,6 +490,7 @@ class GitHubUploadAndroidProjectWorker(QThread):
             with urllib.request.urlopen(workflow_request, timeout=45) as response:
                 json.loads(response.read().decode("utf-8"))
 
+            stage = "uploading Android project chunks"
             # Upload in small chunks so GitHub never receives a huge request.
             headers["Authorization"] = f"Bearer {self.session.get_access_token()}"
             chunk_size = 8 * 1024 * 1024
@@ -530,6 +533,7 @@ class GitHubUploadAndroidProjectWorker(QThread):
                     f"Upload FoxWin Android project part {index + 1}/{chunk_count}",
                 )
 
+            stage = "uploading the project manifest"
             manifest = json.dumps({
                 "chunk_count": chunk_count,
                 "archive_bytes": len(archive_bytes),
@@ -541,6 +545,7 @@ class GitHubUploadAndroidProjectWorker(QThread):
                 "Update FoxWin Android project upload manifest",
             )
 
+            stage = "starting the GitHub Actions APK build"
             dispatch_url = f"{GITHUB_API_URL}/repos/{api_path}/actions/workflows/android-apk.yml/dispatches"
             dispatch_request = urllib.request.Request(
                 dispatch_url,
@@ -577,7 +582,7 @@ class GitHubUploadAndroidProjectWorker(QThread):
             elif exc.code == 404:
                 message = "The selected repository or branch was not found."
             else:
-                message = f"GitHub project upload failed (HTTP {exc.code})."
+                message = f"GitHub failed while {stage} (HTTP {exc.code})."
             if detail:
                 message += "\nGitHub says: " + detail
             self.failed.emit(message)
