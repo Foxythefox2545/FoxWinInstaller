@@ -12,16 +12,18 @@ from PySide6.QtWidgets import (
 from core.package_inspector import PackageInspector, PackageInspectionError
 from core.analyzer import PackageAnalyzer
 from core.compatibility import CompatibilityAdvisor
+from core.port_workspace import PortWorkspaceBuilder
 
 
 class FoxWinWindow(QMainWindow):
     def __init__(self) -> None:
         super().__init__()
         self.setWindowTitle("FoxWin Installer — Porting Assistant")
-        self.resize(1100, 760)
+        self.resize(1160, 780)
         self.inspector = PackageInspector()
         self.analyzer = PackageAnalyzer()
         self.advisor = CompatibilityAdvisor()
+        self.workspace_builder = PortWorkspaceBuilder()
         self.current_path: str | None = None
         self._build_ui()
 
@@ -52,10 +54,13 @@ class FoxWinWindow(QMainWindow):
         self.port_button = QPushButton("Generate porting report")
         self.port_button.setEnabled(False)
         self.port_button.clicked.connect(self.generate_porting_report)
-        for button in (self.open_button, self.analyze_button, self.port_button):
+        self.workspace_button = QPushButton("Create porting workspace")
+        self.workspace_button.setEnabled(False)
+        self.workspace_button.clicked.connect(self.create_porting_workspace)
+        for button in (self.open_button, self.analyze_button, self.port_button, self.workspace_button):
             button.setStyleSheet(
                 "QPushButton { background: #19bde8; color: #061521; border: 0; "
-                "border-radius: 8px; padding: 10px 16px; font-weight: 700; }"
+                "border-radius: 8px; padding: 10px 14px; font-weight: 700; }"
                 "QPushButton:hover { background: #55d8f7; }"
                 "QPushButton:disabled { background: #405568; color: #a7b6c4; }"
             )
@@ -64,6 +69,7 @@ class FoxWinWindow(QMainWindow):
         actions.addWidget(self.open_button)
         actions.addWidget(self.analyze_button)
         actions.addWidget(self.port_button)
+        actions.addWidget(self.workspace_button)
         actions.addWidget(self.file_label, 1)
         panel_layout.addLayout(actions)
 
@@ -114,6 +120,7 @@ class FoxWinWindow(QMainWindow):
         self.current_path = path
         self.analyze_button.setEnabled(True)
         self.port_button.setEnabled(True)
+        self.workspace_button.setEnabled(True)
         self.file_label.setText(Path(path).name)
         self.summary.setText(
             f"{result.package_type} • {result.file_count} archive entries • {result.size_bytes:,} bytes"
@@ -177,6 +184,34 @@ class FoxWinWindow(QMainWindow):
             f"Porting report generated: {len(report.findings)} compatibility area(s) identified."
         )
         self._show_rows(rows)
+
+    def create_porting_workspace(self) -> None:
+        if not self.current_path:
+            return
+        destination = QFileDialog.getExistingDirectory(
+            self, "Choose an empty folder for the porting workspace", str(Path.home())
+        )
+        if not destination:
+            return
+        try:
+            created = self.workspace_builder.build(self.current_path, destination)
+        except (PackageInspectionError, OSError) as exc:
+            QMessageBox.warning(self, "Workspace creation failed", str(exc))
+            return
+
+        self.summary.setText(f"Porting workspace created: {created}")
+        self._show_rows([
+            ("Workspace folder", str(created)),
+            ("Porting plan", str(created / "PORTING_PLAN.md")),
+            ("Configuration", str(created / "porting_config.json")),
+            ("Assets", "Selected static images, fonts, and media only"),
+            ("Not included", "Windows DLLs, EXEs, and executable code"),
+            ("Next step", "Open PORTING_PLAN.md and begin rebuilding from original source code."),
+        ])
+        QMessageBox.information(
+            self, "Workspace ready",
+            "The porting workspace was created. It contains a plan, JSON configuration, and selected static assets."
+        )
 
 
 def main() -> int:
