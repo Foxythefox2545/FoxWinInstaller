@@ -3,7 +3,6 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
-from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QApplication, QFileDialog, QFrame, QHBoxLayout, QLabel,
     QMainWindow, QMessageBox, QPushButton, QTableWidget,
@@ -11,25 +10,28 @@ from PySide6.QtWidgets import (
 )
 
 from core.package_inspector import PackageInspector, PackageInspectionError
+from core.analyzer import PackageAnalyzer
 
 
 class FoxWinWindow(QMainWindow):
     def __init__(self) -> None:
         super().__init__()
-        self.setWindowTitle("FoxWin Installer — Package Inspector")
-        self.resize(900, 620)
+        self.setWindowTitle("FoxWin Installer — Package Analyzer")
+        self.resize(980, 720)
         self.inspector = PackageInspector()
+        self.analyzer = PackageAnalyzer()
+        self.current_path: str | None = None
         self._build_ui()
 
     def _build_ui(self) -> None:
         root = QWidget()
         layout = QVBoxLayout(root)
         layout.setContentsMargins(22, 22, 22, 22)
-        layout.setSpacing(14)
+        layout.setSpacing(12)
 
         heading = QLabel("FoxWin Installer")
         heading.setStyleSheet("font-size: 28px; font-weight: 700; color: #20c9f3;")
-        subtitle = QLabel("Inspect Windows Phone packages and prepare them for porting.")
+        subtitle = QLabel("Windows Phone package inspection and Android porting analysis")
         subtitle.setStyleSheet("color: #a9bfd0; font-size: 13px;")
         layout.addWidget(heading)
         layout.addWidget(subtitle)
@@ -42,61 +44,73 @@ class FoxWinWindow(QMainWindow):
         actions = QHBoxLayout()
         self.open_button = QPushButton("Open package")
         self.open_button.clicked.connect(self.open_package)
-        self.open_button.setStyleSheet(
-            "QPushButton { background: #19bde8; color: #061521; border: 0; "
-            "border-radius: 8px; padding: 10px 18px; font-weight: 700; }"
-            "QPushButton:hover { background: #55d8f7; }"
-        )
+        self.analyze_button = QPushButton("Analyze contents")
+        self.analyze_button.setEnabled(False)
+        self.analyze_button.clicked.connect(self.analyze_package)
+        for button in (self.open_button, self.analyze_button):
+            button.setStyleSheet(
+                "QPushButton { background: #19bde8; color: #061521; border: 0; "
+                "border-radius: 8px; padding: 10px 18px; font-weight: 700; }"
+                "QPushButton:hover { background: #55d8f7; }"
+                "QPushButton:disabled { background: #405568; color: #a7b6c4; }"
+            )
         self.file_label = QLabel("No package selected")
         self.file_label.setStyleSheet("color: #dceaf5;")
         actions.addWidget(self.open_button)
+        actions.addWidget(self.analyze_button)
         actions.addWidget(self.file_label, 1)
         panel_layout.addLayout(actions)
 
-        self.summary = QLabel("Choose a .xap, .appx, or .msix file to inspect it.")
+        self.summary = QLabel("Open a .xap, .appx, or .msix package to begin.")
         self.summary.setWordWrap(True)
-        self.summary.setStyleSheet("color: #dceaf5; padding: 10px 0;")
+        self.summary.setStyleSheet("color: #dceaf5; padding: 8px 0;")
         panel_layout.addWidget(self.summary)
 
         self.table = QTableWidget(0, 2)
-        self.table.setHorizontalHeaderLabels(["Property", "Value"])
+        self.table.setHorizontalHeaderLabels(["Section / Property", "Details"])
         self.table.horizontalHeader().setStretchLastSection(True)
         self.table.setAlternatingRowColors(True)
+        self.table.setWordWrap(True)
         self.table.setStyleSheet(
             "QTableWidget { background: #0c1726; color: #eaf5ff; gridline-color: #263d55; "
             "border: 0; } QHeaderView::section { background: #203750; color: #eaf5ff; padding: 8px; border: 0; }"
         )
         panel_layout.addWidget(self.table, 1)
-
         layout.addWidget(panel, 1)
-        foot = QLabel("Inspection only • No universal XAP/APPX-to-APK conversion is implied")
+
+        foot = QLabel("Analysis is advisory. Windows binaries are not directly executable on Android.")
         foot.setStyleSheet("color: #7892a8; font-size: 11px;")
         layout.addWidget(foot)
         self.setCentralWidget(root)
         self.setStyleSheet("QMainWindow { background: #091321; }")
 
+    def _show_rows(self, rows: list[tuple[str, str]]) -> None:
+        self.table.setRowCount(len(rows))
+        for row, (key, value) in enumerate(rows):
+            self.table.setItem(row, 0, QTableWidgetItem(key))
+            self.table.setItem(row, 1, QTableWidgetItem(value))
+        self.table.resizeColumnsToContents()
+
     def open_package(self) -> None:
         path, _ = QFileDialog.getOpenFileName(
-            self,
-            "Open Windows Phone package",
-            str(Path.home()),
+            self, "Open Windows Phone package", str(Path.home()),
             "Windows Phone packages (*.xap *.appx *.msix);;All files (*)",
         )
         if not path:
             return
-
         try:
             result = self.inspector.inspect(path)
         except (PackageInspectionError, OSError) as exc:
             QMessageBox.warning(self, "Could not inspect package", str(exc))
             return
 
+        self.current_path = path
+        self.analyze_button.setEnabled(True)
         self.file_label.setText(Path(path).name)
         self.summary.setText(
-            f"{result.package_type} package • {result.file_count} archive entries • "
-            f"{result.size_bytes:,} bytes"
+            f"{result.package_type} • {result.file_count} archive entries • {result.size_bytes:,} bytes"
         )
-        rows = [
+        self._show_rows([
             ("Package", result.package_name),
             ("Detected type", result.package_type),
             ("Application name", result.app_name or "Not found in manifest"),
@@ -104,14 +118,34 @@ class FoxWinWindow(QMainWindow):
             ("Version", result.version or "Not found in manifest"),
             ("Product ID", result.product_id or "Not found in manifest"),
             ("Manifest", result.manifest_name or "Not found"),
-            ("Entry count", str(result.file_count)),
             ("Porting note", result.porting_note),
+        ])
+
+    def analyze_package(self) -> None:
+        if not self.current_path:
+            return
+        try:
+            report = self.analyzer.analyze(self.current_path)
+        except (PackageInspectionError, OSError) as exc:
+            QMessageBox.warning(self, "Analysis failed", str(exc))
+            return
+
+        def listing(items: tuple[str, ...]) -> str:
+            return "\n".join(items) if items else "None detected"
+
+        rows = [
+            ("Platform family", report.platform),
+            ("Likely framework", report.framework),
+            ("Compiled binaries", listing(report.binary_files)),
+            ("UI files", listing(report.ui_files)),
+            ("Resources", listing(report.resource_files)),
+            ("Dependency indicators", listing(report.dependency_files)),
+            ("Manifest / notable files", listing(report.notable_files)),
+            ("Uncompressed package size", f"{report.total_uncompressed_bytes:,} bytes"),
         ]
-        self.table.setRowCount(len(rows))
-        for row, (key, value) in enumerate(rows):
-            self.table.setItem(row, 0, QTableWidgetItem(key))
-            self.table.setItem(row, 1, QTableWidgetItem(value))
-        self.table.resizeColumnsToContents()
+        rows.extend((f"Porting warning {i + 1}", warning) for i, warning in enumerate(report.warnings))
+        self.summary.setText("Analysis complete. Review the findings before planning an Android port.")
+        self._show_rows(rows)
 
 
 def main() -> int:
