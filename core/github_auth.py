@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+import base64
+import io
 import json
 import time
+import zipfile
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -173,6 +176,7 @@ class GitHubRepositoryWorker(QThread):
                     "default_branch": str(item.get("default_branch") or "main"),
                     "html_url": str(item.get("html_url") or ""),
                     "permissions": item.get("permissions") if isinstance(item.get("permissions"), dict) else {},
+                    "private": bool(item.get("private", False)),
                 })
             self.repositories_loaded.emit(repositories)
         except urllib.error.HTTPError as exc:
@@ -274,3 +278,120 @@ class GitHubCreateRepositoryWorker(QThread):
             self.failed.emit(f"Could not reach GitHub: {exc.reason}")
         except (TimeoutError, json.JSONDecodeError, RuntimeError) as exc:
             self.failed.emit(str(exc) or "Could not create the GitHub repository.")
+
+
+
+class GitHubUploadAndroidProjectWorker(QThread):
+    uploaded = Signal(dict)
+    failed = Signal(str)
+
+    def __init__(self, access_token: str, repository: str, branch: str, project_folder: str) -> None:
+        super().__init__()
+        self.access_token = access_token
+        self.repository = repository
+        self.branch = branch
+        self.project_folder = project_folder
+
+    def run(self) -> None:
+        try:
+            from pathlib import Path
+
+            root = Path(self.project_folder).resolve()
+            required = (
+                root / "settings.gradle",
+                root / "build.gradle",
+                root / "app" / "build.gradle",
+                root / "BUILDING.md",
+            )
+            missing = [
+                str(path.relative_to(root))
+                for path in required
+                if not path.is_file()
+            ]
+            if missing:
+                raise RuntimeError(
+                    "This does not look like a FoxWin-generated Android project. Missing: "
+                    + ", ".join(missing)
+                )
+
+            excluded = {".git", ".gradle", "build", ".idea", "__pycache__", ".pytest_cache"}
+            memory_file = io.BytesIO()
+            file_count = 0
+            total_bytes = 0
+            with zipfile.ZipFile(memory_file, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+                for path in sorted(root.rglob("*")):
+                    if not path.is_file() or path.is_symlink():
+                        continue
+                    relative = path.relative_to(root)
+                    if any(part in excluded for part in relative.parts):
+                        continue
+                    if path.name.lower() == "local.properties" or path.suffix.lower() in {".keystore", ".jks"}:
+                        continue
+                    size = path.stat().st_size
+                    if size > 20 * 1024 * 1024:
+                        raise RuntimeError(f"File is too large to upload safely: {relative} ({size:,} bytes).")
+                    total_bytes += size
+                    if total_bytes > 60 * 1024 * 1024:
+                        raise RuntimeError("The Android project exceeds FoxWin's 60 MB upload limit.")
+                    archive.write(path, f"sonic4-1_android/{relative.as_posix()}")
+                    file_count += 1
+
+            if file_count == 0:
+                raise RuntimeError("The Android project folder contains no uploadable files.")
+
+            archive_bytes = memory_file.getvalue()
+            if len(archive_bytes) > 90 * 1024 * 1024:
+                raise RuntimeError("The compressed project exceeds GitHub's safe upload limit.")
+
+            owner_repo = self.repository.split("/", 1)
+            if len(owner_repo) != 2 or not all(owner_repo):
+                raise RuntimeError("The selected GitHub repository name is invalid.")
+            api_path = "/".join(urllib.parse.quote(part, safe="") for part in owner_repo)
+            remote_path = urllib.parse.quote("sonic4-1_android.zip", safe="")
+            url = f"{GITHUB_API_URL}/repos/{api_path}/contents/{remote_path}"
+            request = urllib.request.Request(
+                url,
+                data=json.dumps({
+                    "message": "Upload Android project from FoxWin Installer",
+                    "content": base64.b64encode(archive_bytes).decode("ascii"),
+                    "branch": self.branch,
+                }).encode("utf-8"),
+                headers={
+                    "Accept": "application/vnd.github+json",
+                    "Authorization": f"Bearer {self.access_token}",
+                    "X-GitHub-Api-Version": "2022-11-28",
+                    "User-Agent": "FoxWin-Installer",
+                    "Content-Type": "application/json",
+                },
+                method="PUT",
+            )
+            with urllib.request.urlopen(request, timeout=90) as response:
+                result = json.loads(response.read().decode("utf-8"))
+            content = result.get("content", {}) if isinstance(result, dict) else {}
+            self.uploaded.emit({
+                "repository": self.repository,
+                "branch": self.branch,
+                "file_count": file_count,
+                "source_bytes": total_bytes,
+                "archive_bytes": len(archive_bytes),
+                "url": str(content.get("html_url") or ""),
+            })
+        except urllib.error.HTTPError as exc:
+            body = exc.read().decode("utf-8", errors="replace")
+            try:
+                detail = str(json.loads(body).get("message", "") or "")
+            except (json.JSONDecodeError, AttributeError):
+                detail = ""
+            if exc.code == 401:
+                message = "GitHub rejected the session token. Reconnect FoxWin to GitHub."
+            elif exc.code == 403:
+                message = "GitHub denied uploading to this repository. Check that your account has write access and FoxWin's repo permission is approved."
+            elif exc.code == 404:
+                message = "The selected repository or branch was not found."
+            else:
+                message = f"GitHub project upload failed (HTTP {exc.code})."
+            if detail:
+                message += "\nGitHub says: " + detail
+            self.failed.emit(message)
+        except (OSError, urllib.error.URLError, TimeoutError, zipfile.BadZipFile, RuntimeError, ValueError) as exc:
+            self.failed.emit(str(exc) or "Could not upload the Android project.")
