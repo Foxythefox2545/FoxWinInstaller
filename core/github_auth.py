@@ -236,14 +236,21 @@ class GitHubCreateRepositoryWorker(QThread):
                 detail = json.loads(body).get("message", "")
             except json.JSONDecodeError:
                 detail = ""
+            scopes = exc.headers.get("X-OAuth-Scopes", "") if exc.headers else ""
+            accepted_scopes = exc.headers.get("X-Accepted-OAuth-Scopes", "") if exc.headers else ""
+            explanation = detail or "GitHub did not provide an explanation."
             if exc.code == 401:
-                message = "GitHub rejected the session token. Please reconnect."
+                message = f"GitHub rejected the sign-in token (HTTP 401). {explanation} Reconnect to GitHub and try again."
             elif exc.code == 403:
-                message = "GitHub denied repository creation. Reconnect and approve the requested repo permission for private repository access."
+                message = f"GitHub denied private repository creation (HTTP 403). {explanation}"
             elif exc.code == 422:
-                message = detail or "That repository name is unavailable or invalid."
+                message = f"GitHub could not create that repository (HTTP 422). {explanation}"
             else:
-                message = detail or f"GitHub repository creation failed (HTTP {exc.code})."
+                message = f"GitHub repository creation failed (HTTP {exc.code}). {explanation}"
+            if scopes:
+                message += f"\nApproved token permissions: {scopes}."
+            if accepted_scopes:
+                message += f"\nEndpoint-required permissions: {accepted_scopes}."
             self.failed.emit(message)
         except urllib.error.URLError as exc:
             self.failed.emit(f"Could not reach GitHub: {exc.reason}")
