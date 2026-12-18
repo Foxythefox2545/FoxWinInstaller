@@ -344,9 +344,6 @@ ANDROID_APK_WORKFLOW = """name: Build Android APK
 
 on:
   workflow_dispatch:
-  push:
-    paths:
-      - "sonic4-1_android.zip"
 
 permissions:
   contents: read
@@ -366,7 +363,9 @@ jobs:
         uses: android-actions/setup-android@v4
       - name: Install Android SDK components
         run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
-      - name: Extract Android project uploaded by FoxWin
+      - name: Reassemble Android project uploaded in chunks
+        run: python .github/scripts/reassemble_android_upload.py
+      - name: Extract Android project
         run: unzip -o sonic4-1_android.zip -d .
       - name: Set up Gradle 8.9
         uses: gradle/actions/setup-gradle@v4
@@ -489,43 +488,77 @@ class GitHubUploadAndroidProjectWorker(QThread):
             with urllib.request.urlopen(workflow_request, timeout=45) as response:
                 json.loads(response.read().decode("utf-8"))
 
-            # Refresh again if project compression took long enough for expiry.
+            # Upload in small chunks so GitHub never receives a huge request.
             headers["Authorization"] = f"Bearer {self.session.get_access_token()}"
+            chunk_size = 8 * 1024 * 1024
+            chunk_count = (len(archive_bytes) + chunk_size - 1) // chunk_size
+            upload_folder = "foxwin_android_upload"
 
-            # Upload or replace the ZIP after the workflow exists.
-            remote_path = urllib.parse.quote("sonic4-1_android.zip", safe="")
-            url = f"{GITHUB_API_URL}/repos/{api_path}/contents/{remote_path}"
-            archive_sha = None
-            existing_request = urllib.request.Request(
-                f"{url}?ref={urllib.parse.quote(self.branch, safe='')}", headers=headers
+            def put_repository_file(remote_path: str, raw_content: bytes, message: str) -> None:
+                encoded_path = urllib.parse.quote(remote_path, safe="/")
+                file_url = f"{GITHUB_API_URL}/repos/{api_path}/contents/{encoded_path}"
+                current_sha = None
+                check_url = file_url + "?ref=" + urllib.parse.quote(self.branch, safe="")
+                check = urllib.request.Request(check_url, headers=headers)
+                try:
+                    with urllib.request.urlopen(check, timeout=30) as response:
+                        current_sha = json.loads(response.read().decode("utf-8")).get("sha")
+                except urllib.error.HTTPError as exc:
+                    if exc.code != 404:
+                        raise
+                payload = {
+                    "message": message,
+                    "content": base64.b64encode(raw_content).decode("ascii"),
+                    "branch": self.branch,
+                }
+                if current_sha:
+                    payload["sha"] = current_sha
+                put = urllib.request.Request(
+                    file_url,
+                    data=json.dumps(payload).encode("utf-8"),
+                    headers=headers,
+                    method="PUT",
+                )
+                with urllib.request.urlopen(put, timeout=90) as response:
+                    response.read()
+
+            for index in range(chunk_count):
+                offset = index * chunk_size
+                put_repository_file(
+                    f"{upload_folder}/part-{index:04d}.bin",
+                    archive_bytes[offset:offset + chunk_size],
+                    f"Upload FoxWin Android project part {index + 1}/{chunk_count}",
+                )
+
+            manifest = json.dumps({
+                "chunk_count": chunk_count,
+                "archive_bytes": len(archive_bytes),
+                "file_count": file_count,
+            }, indent=2).encode("utf-8")
+            put_repository_file(
+                f"{upload_folder}/manifest.json",
+                manifest,
+                "Update FoxWin Android project upload manifest",
             )
-            try:
-                with urllib.request.urlopen(existing_request, timeout=30) as response:
-                    archive_sha = json.loads(response.read().decode("utf-8")).get("sha")
-            except urllib.error.HTTPError as exc:
-                if exc.code != 404:
-                    raise
-            archive_payload = {
-                "message": "Upload Android project from FoxWin Installer",
-                "content": base64.b64encode(archive_bytes).decode("ascii"),
-                "branch": self.branch,
-            }
-            if archive_sha:
-                archive_payload["sha"] = archive_sha
-            request = urllib.request.Request(
-                url, data=json.dumps(archive_payload).encode("utf-8"),
-                headers=headers, method="PUT",
+
+            dispatch_url = f"{GITHUB_API_URL}/repos/{api_path}/actions/workflows/android-apk.yml/dispatches"
+            dispatch_request = urllib.request.Request(
+                dispatch_url,
+                data=json.dumps({"ref": self.branch}).encode("utf-8"),
+                headers=headers,
+                method="POST",
             )
-            with urllib.request.urlopen(request, timeout=90) as response:
-                result = json.loads(response.read().decode("utf-8"))
-            content = result.get("content", {}) if isinstance(result, dict) else {}
+            with urllib.request.urlopen(dispatch_request, timeout=45) as response:
+                response.read()
+            result = {}
+            content = {}
             self.uploaded.emit({
                 "repository": self.repository,
                 "branch": self.branch,
                 "file_count": file_count,
                 "source_bytes": total_bytes,
                 "archive_bytes": len(archive_bytes),
-                "url": str(content.get("html_url") or ""),
+                "url": f"https://github.com/{self.repository}/actions",
             })
         except urllib.error.HTTPError as exc:
             body = exc.read().decode("utf-8", errors="replace")
