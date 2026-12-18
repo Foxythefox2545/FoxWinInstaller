@@ -19,9 +19,68 @@ GITHUB_API_URL = "https://api.github.com"
 GITHUB_SCOPES = "repo workflow"
 
 
+
+class GitHubSession:
+    """In-memory OAuth session with rotating refresh-token support."""
+    def __init__(self, token_data: dict) -> None:
+        import threading
+        self.access_token = str(token_data.get("access_token") or "")
+        self.refresh_token = token_data.get("refresh_token")
+        self.expires_at = self._expiry(token_data.get("expires_in"))
+        self.refresh_token_expires_at = self._expiry(token_data.get("refresh_token_expires_in"))
+        self._lock = threading.RLock()
+        if not self.access_token:
+            raise ValueError("GitHub did not provide an access token.")
+
+    @staticmethod
+    def _expiry(value):
+        try:
+            return time.time() + max(0, int(value))
+        except (TypeError, ValueError):
+            return None
+
+    def get_access_token(self) -> str:
+        with self._lock:
+            if not self.refresh_token:
+                if self.expires_at is not None and self.expires_at <= time.time():
+                    raise RuntimeError("The GitHub session expired and has no refresh token. Disconnect and reconnect GitHub.")
+                return self.access_token
+            if self.expires_at is None or self.expires_at > time.time() + 90:
+                return self.access_token
+            if self.refresh_token_expires_at is not None and self.refresh_token_expires_at <= time.time():
+                raise RuntimeError("The GitHub refresh token expired. Disconnect and reconnect GitHub.")
+            values = {"client_id": GITHUB_CLIENT_ID, "grant_type": "refresh_token", "refresh_token": self.refresh_token}
+            request = urllib.request.Request(
+                GITHUB_ACCESS_TOKEN_URL,
+                data=urllib.parse.urlencode(values).encode("utf-8"),
+                headers={"Accept":"application/json", "Content-Type":"application/x-www-form-urlencoded", "User-Agent":"FoxWin-Installer"},
+                method="POST",
+            )
+            try:
+                with urllib.request.urlopen(request, timeout=20) as response:
+                    data = json.loads(response.read().decode("utf-8"))
+            except urllib.error.HTTPError as exc:
+                body = exc.read().decode("utf-8", errors="replace")
+                try:
+                    data = json.loads(body)
+                except json.JSONDecodeError:
+                    raise RuntimeError("GitHub token refresh failed (HTTP %s)." % exc.code) from exc
+            except urllib.error.URLError as exc:
+                raise RuntimeError("Could not refresh the GitHub session: %s" % exc.reason) from exc
+            if data.get("error"):
+                raise RuntimeError("GitHub could not refresh the session: %s. Disconnect and reconnect GitHub." % (data.get("error_description") or data["error"]))
+            new_token = data.get("access_token")
+            if not isinstance(new_token, str) or not new_token:
+                raise RuntimeError("GitHub token refresh returned no access token. Disconnect and reconnect GitHub.")
+            self.access_token = new_token
+            self.refresh_token = data.get("refresh_token") or self.refresh_token
+            self.expires_at = self._expiry(data.get("expires_in"))
+            self.refresh_token_expires_at = self._expiry(data.get("refresh_token_expires_in")) or self.refresh_token_expires_at
+            return self.access_token
+
 class GitHubDeviceFlowWorker(QThread):
     device_code_ready = Signal(str, str, int)
-    authenticated = Signal(str, str)
+    authenticated = Signal(str, object)
     failed = Signal(str)
 
     def __init__(self) -> None:
@@ -128,7 +187,7 @@ class GitHubDeviceFlowWorker(QThread):
                 if not isinstance(access_token, str) or not access_token:
                     raise RuntimeError("GitHub did not return an access token.")
                 login = self._get_user(access_token)
-                self.authenticated.emit(login, access_token)
+                self.authenticated.emit(login, {"access_token": access_token, "refresh_token": token_data.get("refresh_token"), "expires_in": token_data.get("expires_in"), "refresh_token_expires_in": token_data.get("refresh_token_expires_in")})
                 return
 
             if not self._cancel_requested:
@@ -143,16 +202,16 @@ class GitHubRepositoryWorker(QThread):
     repositories_loaded = Signal(list)
     failed = Signal(str)
 
-    def __init__(self, access_token: str) -> None:
+    def __init__(self, session: GitHubSession) -> None:
         super().__init__()
-        self.access_token = access_token
+        self.session = session
 
     def run(self) -> None:
         request = urllib.request.Request(
             f"{GITHUB_API_URL}/user/repos?visibility=all&sort=updated&per_page=100",
             headers={
                 "Accept": "application/vnd.github+json",
-                "Authorization": f"Bearer {self.access_token}",
+                "Authorization": f"Bearer {self.session.get_access_token()}",
                 "X-GitHub-Api-Version": "2022-11-28",
                 "User-Agent": "FoxWin-Installer",
             },
@@ -196,9 +255,9 @@ class GitHubCreateRepositoryWorker(QThread):
     repository_created = Signal(dict)
     failed = Signal(str)
 
-    def __init__(self, access_token: str, name: str, description: str = "") -> None:
+    def __init__(self, session: GitHubSession, name: str, description: str = "") -> None:
         super().__init__()
-        self.access_token = access_token
+        self.session = session
         self.name = name
         self.description = description
 
@@ -214,7 +273,7 @@ class GitHubCreateRepositoryWorker(QThread):
             data=payload,
             headers={
                 "Accept": "application/vnd.github+json",
-                "Authorization": f"Bearer {self.access_token}",
+                "Authorization": f"Bearer {self.session.get_access_token()}",
                 "X-GitHub-Api-Version": "2022-11-28",
                 "User-Agent": "FoxWin-Installer",
                 "Content-Type": "application/json",
@@ -330,9 +389,9 @@ class GitHubUploadAndroidProjectWorker(QThread):
     uploaded = Signal(dict)
     failed = Signal(str)
 
-    def __init__(self, access_token: str, repository: str, branch: str, project_folder: str) -> None:
+    def __init__(self, session: GitHubSession, repository: str, branch: str, project_folder: str) -> None:
         super().__init__()
-        self.access_token = access_token
+        self.session = session
         self.repository = repository
         self.branch = branch
         self.project_folder = project_folder
@@ -394,7 +453,7 @@ class GitHubUploadAndroidProjectWorker(QThread):
             api_path = "/".join(urllib.parse.quote(part, safe="") for part in owner_repo)
             headers = {
                 "Accept": "application/vnd.github+json",
-                "Authorization": f"Bearer {self.access_token}",
+                "Authorization": f"Bearer {self.session.get_access_token()}",
                 "X-GitHub-Api-Version": "2022-11-28",
                 "User-Agent": "FoxWin-Installer",
                 "Content-Type": "application/json",
