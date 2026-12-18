@@ -1,0 +1,135 @@
+from __future__ import annotations
+
+import json
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+
+from PySide6.QtCore import QThread, Signal
+
+
+GITHUB_CLIENT_ID = "Ov23liIMjwouPyGi1Abp"
+GITHUB_DEVICE_CODE_URL = "https://github.com/login/device/code"
+GITHUB_ACCESS_TOKEN_URL = "https://github.com/login/oauth/access_token"
+GITHUB_API_URL = "https://api.github.com"
+GITHUB_SCOPES = "public_repo workflow"
+
+
+class GitHubDeviceFlowWorker(QThread):
+    device_code_ready = Signal(str, str, int)
+    authenticated = Signal(str, str)
+    failed = Signal(str)
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._cancel_requested = False
+
+    def cancel(self) -> None:
+        self._cancel_requested = True
+
+    @staticmethod
+    def _post_form(url: str, values: dict[str, str]) -> dict:
+        data = urllib.parse.urlencode(values).encode("utf-8")
+        request = urllib.request.Request(
+            url,
+            data=data,
+            headers={
+                "Accept": "application/json",
+                "Content-Type": "application/x-www-form-urlencoded",
+                "User-Agent": "FoxWin-Installer",
+            },
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(request, timeout=20) as response:
+                return json.loads(response.read().decode("utf-8"))
+        except urllib.error.HTTPError as exc:
+            body = exc.read().decode("utf-8", errors="replace")
+            try:
+                return json.loads(body)
+            except json.JSONDecodeError:
+                raise RuntimeError(f"GitHub returned HTTP {exc.code}.") from exc
+        except urllib.error.URLError as exc:
+            raise RuntimeError(f"Could not reach GitHub: {exc.reason}") from exc
+        except (TimeoutError, json.JSONDecodeError) as exc:
+            raise RuntimeError("GitHub returned an invalid response or the request timed out.") from exc
+
+    @staticmethod
+    def _get_user(access_token: str) -> str:
+        request = urllib.request.Request(
+            f"{GITHUB_API_URL}/user",
+            headers={
+                "Accept": "application/vnd.github+json",
+                "Authorization": f"Bearer {access_token}",
+                "X-GitHub-Api-Version": "2022-11-28",
+                "User-Agent": "FoxWin-Installer",
+            },
+        )
+        try:
+            with urllib.request.urlopen(request, timeout=20) as response:
+                user = json.loads(response.read().decode("utf-8"))
+        except (urllib.error.URLError, urllib.error.HTTPError, TimeoutError, json.JSONDecodeError) as exc:
+            raise RuntimeError("GitHub sign-in succeeded, but FoxWin could not verify the account.") from exc
+        login = user.get("login")
+        if not isinstance(login, str) or not login:
+            raise RuntimeError("GitHub did not return an account name.")
+        return login
+
+    def run(self) -> None:
+        try:
+            device = self._post_form(
+                GITHUB_DEVICE_CODE_URL,
+                {"client_id": GITHUB_CLIENT_ID, "scope": GITHUB_SCOPES},
+            )
+            if "error" in device:
+                raise RuntimeError(device.get("error_description") or device["error"])
+            required = ("device_code", "user_code", "verification_uri", "expires_in")
+            if any(key not in device for key in required):
+                raise RuntimeError("GitHub did not return the device authorization details.")
+
+            device_code = str(device["device_code"])
+            user_code = str(device["user_code"])
+            verification_uri = str(device["verification_uri"])
+            expires_in = int(device["expires_in"])
+            interval = max(1, int(device.get("interval", 5)))
+            self.device_code_ready.emit(user_code, verification_uri, expires_in)
+
+            deadline = time.monotonic() + expires_in
+            while not self._cancel_requested and time.monotonic() < deadline:
+                time.sleep(interval)
+                if self._cancel_requested:
+                    return
+                token_data = self._post_form(
+                    GITHUB_ACCESS_TOKEN_URL,
+                    {
+                        "client_id": GITHUB_CLIENT_ID,
+                        "device_code": device_code,
+                        "grant_type": "urn:ietf:params:oauth:grant-type:device_code",
+                    },
+                )
+                error = token_data.get("error")
+                if error == "authorization_pending":
+                    continue
+                if error == "slow_down":
+                    interval += 5
+                    continue
+                if error == "expired_token":
+                    raise RuntimeError("The GitHub sign-in code expired. Please try again.")
+                if error == "access_denied":
+                    raise RuntimeError("GitHub sign-in was cancelled.")
+                if error:
+                    raise RuntimeError(token_data.get("error_description") or error)
+
+                access_token = token_data.get("access_token")
+                if not isinstance(access_token, str) or not access_token:
+                    raise RuntimeError("GitHub did not return an access token.")
+                login = self._get_user(access_token)
+                self.authenticated.emit(login, access_token)
+                return
+
+            if not self._cancel_requested:
+                raise RuntimeError("The GitHub sign-in code expired. Please try again.")
+        except Exception as exc:
+            if not self._cancel_requested:
+                self.failed.emit(str(exc))
