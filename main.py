@@ -22,7 +22,7 @@ from core.source_porting import SourcePortingAssistant
 from core.android_build_assistant import AndroidBuildAssistant
 from core.github_auth import (
     GitHubDeviceFlowWorker, GitHubRepositoryWorker,
-    GitHubCreateRepositoryWorker, GitHubUploadAndroidProjectWorker,
+    GitHubCreateRepositoryWorker, GitHubUploadAndroidProjectWorker, GitHubSession,
 )
 
 
@@ -39,7 +39,7 @@ class FoxWinWindow(QMainWindow):
         self.game_analyzer = GamePortingAnalyzer()
         self.source_assistant = SourcePortingAssistant()
         self.build_assistant = AndroidBuildAssistant()
-        self.github_token: str | None = None
+        self.github_token: GitHubSession | None = None
         self.github_username: str | None = None
         self.github_worker: GitHubDeviceFlowWorker | None = None
         self.github_repository_worker: GitHubRepositoryWorker | None = None
@@ -431,8 +431,8 @@ class FoxWinWindow(QMainWindow):
             "Keep this code private and only enter it on github.com.",
         )
 
-    def _github_authenticated(self, username: str, access_token: str) -> None:
-        self.github_token = access_token
+    def _github_authenticated(self, username: str, token_data: dict) -> None:
+        self.github_token = GitHubSession(token_data)
         self.github_username = username
         self.github_status_label.setText(f"GitHub: connected as {username}")
         self.github_login_button.setText("Disconnect GitHub")
@@ -443,7 +443,7 @@ class FoxWinWindow(QMainWindow):
             self,
             "GitHub connected",
             f"FoxWin is connected to GitHub as {username}.\n\n"
-            "The authorization token is kept in memory for this session and is not written to a file.",
+            "Access and refresh tokens are kept in memory for this session and are not written to a file. FoxWin refreshes expiring sessions automatically.",
         )
 
     def create_github_repository(self) -> None:
