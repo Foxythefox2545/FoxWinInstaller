@@ -133,3 +133,56 @@ class GitHubDeviceFlowWorker(QThread):
         except Exception as exc:
             if not self._cancel_requested:
                 self.failed.emit(str(exc))
+
+
+
+class GitHubRepositoryWorker(QThread):
+    repositories_loaded = Signal(list)
+    failed = Signal(str)
+
+    def __init__(self, access_token: str) -> None:
+        super().__init__()
+        self.access_token = access_token
+
+    def run(self) -> None:
+        request = urllib.request.Request(
+            f"{GITHUB_API_URL}/user/repos?visibility=public&sort=updated&per_page=100",
+            headers={
+                "Accept": "application/vnd.github+json",
+                "Authorization": f"Bearer {self.access_token}",
+                "X-GitHub-Api-Version": "2022-11-28",
+                "User-Agent": "FoxWin-Installer",
+            },
+        )
+        try:
+            with urllib.request.urlopen(request, timeout=25) as response:
+                payload = json.loads(response.read().decode("utf-8"))
+            if not isinstance(payload, list):
+                raise RuntimeError("GitHub returned an unexpected repository list.")
+            repositories = []
+            for item in payload:
+                if not isinstance(item, dict):
+                    continue
+                full_name = item.get("full_name")
+                if not isinstance(full_name, str) or not full_name:
+                    continue
+                repositories.append({
+                    "full_name": full_name,
+                    "name": str(item.get("name") or full_name),
+                    "description": str(item.get("description") or ""),
+                    "default_branch": str(item.get("default_branch") or "main"),
+                    "html_url": str(item.get("html_url") or ""),
+                    "permissions": item.get("permissions") if isinstance(item.get("permissions"), dict) else {},
+                })
+            self.repositories_loaded.emit(repositories)
+        except urllib.error.HTTPError as exc:
+            if exc.code == 401:
+                self.failed.emit("GitHub rejected the session token. Please reconnect your account.")
+            elif exc.code == 403:
+                self.failed.emit("GitHub denied repository access. Check FoxWin's approved permissions.")
+            else:
+                self.failed.emit(f"GitHub repository request failed (HTTP {exc.code}).")
+        except urllib.error.URLError as exc:
+            self.failed.emit(f"Could not reach GitHub: {exc.reason}")
+        except (TimeoutError, json.JSONDecodeError, RuntimeError) as exc:
+            self.failed.emit(str(exc) or "Could not read the GitHub repository list.")
