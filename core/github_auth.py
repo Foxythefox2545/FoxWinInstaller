@@ -186,3 +186,66 @@ class GitHubRepositoryWorker(QThread):
             self.failed.emit(f"Could not reach GitHub: {exc.reason}")
         except (TimeoutError, json.JSONDecodeError, RuntimeError) as exc:
             self.failed.emit(str(exc) or "Could not read the GitHub repository list.")
+
+
+class GitHubCreateRepositoryWorker(QThread):
+    repository_created = Signal(dict)
+    failed = Signal(str)
+
+    def __init__(self, access_token: str, name: str, description: str = "") -> None:
+        super().__init__()
+        self.access_token = access_token
+        self.name = name
+        self.description = description
+
+    def run(self) -> None:
+        payload = json.dumps({
+            "name": self.name,
+            "description": self.description,
+            "private": False,
+            "auto_init": True,
+        }).encode("utf-8")
+        request = urllib.request.Request(
+            f"{GITHUB_API_URL}/user/repos",
+            data=payload,
+            headers={
+                "Accept": "application/vnd.github+json",
+                "Authorization": f"Bearer {self.access_token}",
+                "X-GitHub-Api-Version": "2022-11-28",
+                "User-Agent": "FoxWin-Installer",
+                "Content-Type": "application/json",
+            },
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(request, timeout=30) as response:
+                item = json.loads(response.read().decode("utf-8"))
+            if not isinstance(item, dict) or not item.get("full_name"):
+                raise RuntimeError("GitHub created a response FoxWin could not understand.")
+            self.repository_created.emit({
+                "full_name": str(item["full_name"]),
+                "name": str(item.get("name") or self.name),
+                "description": str(item.get("description") or ""),
+                "default_branch": str(item.get("default_branch") or "main"),
+                "html_url": str(item.get("html_url") or ""),
+                "private": bool(item.get("private", False)),
+            })
+        except urllib.error.HTTPError as exc:
+            body = exc.read().decode("utf-8", errors="replace")
+            try:
+                detail = json.loads(body).get("message", "")
+            except json.JSONDecodeError:
+                detail = ""
+            if exc.code == 401:
+                message = "GitHub rejected the session token. Please reconnect."
+            elif exc.code == 403:
+                message = "GitHub denied repository creation. Reconnect and approve the requested public_repo permission."
+            elif exc.code == 422:
+                message = detail or "That repository name is unavailable or invalid."
+            else:
+                message = detail or f"GitHub repository creation failed (HTTP {exc.code})."
+            self.failed.emit(message)
+        except urllib.error.URLError as exc:
+            self.failed.emit(f"Could not reach GitHub: {exc.reason}")
+        except (TimeoutError, json.JSONDecodeError, RuntimeError) as exc:
+            self.failed.emit(str(exc) or "Could not create the GitHub repository.")
