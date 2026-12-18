@@ -461,7 +461,13 @@ class GitHubUploadAndroidProjectWorker(QThread):
             except (json.JSONDecodeError, AttributeError):
                 detail = ""
             if exc.code == 401:
-                message = "GitHub rejected the session token. Reconnect FoxWin to GitHub."
+                message = (
+                    "GitHub rejected the session token (Bad credentials). "
+                    "This FoxWin OAuth app is configured to issue expiring user tokens, "
+                    "but FoxWin cannot safely refresh them without a confidential client secret. "
+                    "In GitHub Developer settings, open the FoxWin OAuth App and turn OFF "
+                    "'Expire user access tokens'. Then disconnect and reconnect FoxWin."
+                )
             elif exc.code == 403:
                 message = "GitHub denied uploading to this repository. Check that your account has write access and FoxWin's repo permission is approved."
             elif exc.code == 404:
