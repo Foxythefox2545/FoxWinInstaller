@@ -233,9 +233,25 @@ class GitHubCreateRepositoryWorker(QThread):
         except urllib.error.HTTPError as exc:
             body = exc.read().decode("utf-8", errors="replace")
             try:
-                detail = json.loads(body).get("message", "")
-            except json.JSONDecodeError:
+                error_data = json.loads(body)
+                detail = str(error_data.get("message", "") or "")
+                raw_errors = error_data.get("errors", [])
+            except (json.JSONDecodeError, AttributeError):
                 detail = ""
+                raw_errors = []
+            error_details = []
+            if isinstance(raw_errors, list):
+                for entry in raw_errors:
+                    if isinstance(entry, dict):
+                        parts = [
+                            str(entry.get(key, "")).strip()
+                            for key in ("resource", "field", "code", "message")
+                            if entry.get(key)
+                        ]
+                        if parts:
+                            error_details.append(": ".join(parts))
+                    elif isinstance(entry, str) and entry.strip():
+                        error_details.append(entry.strip())
             scopes = exc.headers.get("X-OAuth-Scopes", "") if exc.headers else ""
             accepted_scopes = exc.headers.get("X-Accepted-OAuth-Scopes", "") if exc.headers else ""
             explanation = detail or "GitHub did not provide an explanation."
@@ -244,9 +260,11 @@ class GitHubCreateRepositoryWorker(QThread):
             elif exc.code == 403:
                 message = f"GitHub denied private repository creation (HTTP 403). {explanation}"
             elif exc.code == 422:
-                message = f"GitHub could not create that repository (HTTP 422). {explanation}"
+                message = f"GitHub rejected the repository details (HTTP 422). {explanation}"
             else:
                 message = f"GitHub repository creation failed (HTTP {exc.code}). {explanation}"
+            if error_details:
+                message += "\nValidation details: " + " | ".join(error_details)
             if scopes:
                 message += f"\nApproved token permissions: {scopes}."
             if accepted_scopes:
