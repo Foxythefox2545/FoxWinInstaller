@@ -14,6 +14,7 @@ from core.analyzer import PackageAnalyzer
 from core.compatibility import CompatibilityAdvisor
 from core.port_workspace import PortWorkspaceBuilder
 from core.android_project import AndroidProjectGenerator
+from core.game_porting import GamePortingAnalyzer
 
 
 class FoxWinWindow(QMainWindow):
@@ -26,6 +27,7 @@ class FoxWinWindow(QMainWindow):
         self.advisor = CompatibilityAdvisor()
         self.workspace_builder = PortWorkspaceBuilder()
         self.android_generator = AndroidProjectGenerator()
+        self.game_analyzer = GamePortingAnalyzer()
         self.current_path: str | None = None
         self._build_ui()
 
@@ -62,7 +64,9 @@ class FoxWinWindow(QMainWindow):
         self.android_button = QPushButton("Generate Android project")
         self.android_button.setEnabled(False)
         self.android_button.clicked.connect(self.generate_android_project)
-        for button in (self.open_button, self.analyze_button, self.port_button, self.workspace_button, self.android_button):
+        self.game_report_button = QPushButton("Analyze game project")
+        self.game_report_button.clicked.connect(self.analyze_game_project)
+        for button in (self.open_button, self.analyze_button, self.port_button, self.workspace_button, self.android_button, self.game_report_button):
             button.setStyleSheet(
                 "QPushButton { background: #19bde8; color: #061521; border: 0; "
                 "border-radius: 8px; padding: 10px 14px; font-weight: 700; }"
@@ -76,6 +80,7 @@ class FoxWinWindow(QMainWindow):
         actions.addWidget(self.port_button)
         actions.addWidget(self.workspace_button)
         actions.addWidget(self.android_button)
+        actions.addWidget(self.game_report_button)
         actions.addWidget(self.file_label, 1)
         panel_layout.addLayout(actions)
 
@@ -222,6 +227,37 @@ class FoxWinWindow(QMainWindow):
         QMessageBox.information(
             self, "Android project ready",
             "The Java Android starter project was generated. Read BUILDING.md for build requirements."
+        )
+
+
+    def analyze_game_project(self) -> None:
+        project = QFileDialog.getExistingDirectory(
+            self, "Select the generated Android project folder", str(Path.home())
+        )
+        if not project:
+            return
+        try:
+            report_path = self.game_analyzer.write_report(project)
+            report = self.game_analyzer.analyze(project)
+        except (PackageInspectionError, OSError) as exc:
+            QMessageBox.warning(self, "Game analysis failed", str(exc))
+            return
+
+        rows = [
+            ("Android project", str(report.project)),
+            ("Imported asset files", str(report.file_count)),
+            ("Imported asset size", f"{report.total_bytes:,} bytes"),
+            ("Possible engine clues", "\n".join(report.engine_clues)),
+            ("File types", "\n".join(f"{ext}: {count}" for ext, count in report.extension_counts) or "None"),
+            ("Notable files", "\n".join(report.notable_files) or "None"),
+            ("Report saved", str(report_path)),
+        ]
+        rows.extend((f"Porting note {index + 1}", warning) for index, warning in enumerate(report.warnings))
+        self.summary.setText(f"Game asset analysis complete: {report.file_count} file(s) inspected.")
+        self._show_rows(rows)
+        QMessageBox.information(
+            self, "Game analysis complete",
+            "Saved GAME_PORTING_REPORT.md in the Android project folder."
         )
 
     def create_porting_workspace(self) -> None:
