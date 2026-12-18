@@ -4,6 +4,8 @@ import sys
 import webbrowser
 from pathlib import Path
 
+from PySide6.QtCore import QUrl
+from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
     QApplication, QFileDialog, QFrame, QHBoxLayout, QLabel,
     QMainWindow, QMessageBox, QPushButton, QTableWidget,
@@ -18,6 +20,7 @@ from core.android_project import AndroidProjectGenerator
 from core.game_porting import GamePortingAnalyzer
 from core.source_porting import SourcePortingAssistant
 from core.android_build_assistant import AndroidBuildAssistant
+from core.github_auth import GitHubDeviceFlowWorker
 
 
 class FoxWinWindow(QMainWindow):
@@ -33,6 +36,9 @@ class FoxWinWindow(QMainWindow):
         self.game_analyzer = GamePortingAnalyzer()
         self.source_assistant = SourcePortingAssistant()
         self.build_assistant = AndroidBuildAssistant()
+        self.github_token: str | None = None
+        self.github_username: str | None = None
+        self.github_worker: GitHubDeviceFlowWorker | None = None
         self.current_path: str | None = None
         self._build_ui()
 
@@ -101,6 +107,13 @@ class FoxWinWindow(QMainWindow):
         self.github_build_button.clicked.connect(self.open_github_android_build)
         self.github_build_button.setStyleSheet('QPushButton { background: #19bde8; color: #061521; border: 0; border-radius: 8px; padding: 10px 14px; font-weight: 700; } QPushButton:hover { background: #55d8f7; }')
         build_actions.addWidget(self.github_build_button)
+        self.github_login_button = QPushButton("Connect GitHub")
+        self.github_login_button.clicked.connect(self.connect_github)
+        self.github_login_button.setStyleSheet('QPushButton { background: #20d6b0; color: #061521; border: 0; border-radius: 8px; padding: 10px 14px; font-weight: 700; } QPushButton:hover { background: #65ebcd; }')
+        build_actions.addWidget(self.github_login_button)
+        self.github_status_label = QLabel("GitHub: not connected")
+        self.github_status_label.setStyleSheet("color: #a9bfd0; padding-left: 6px;")
+        build_actions.addWidget(self.github_status_label)
         build_actions.addStretch(1)
         panel_layout.addLayout(build_actions)
 
@@ -351,6 +364,67 @@ class FoxWinWindow(QMainWindow):
         )
         if answer == QMessageBox.Yes:
             webbrowser.open(workflow_url)
+
+    def connect_github(self) -> None:
+        if self.github_token:
+            answer = QMessageBox.question(
+                self,
+                "Disconnect GitHub",
+                "Disconnect the current GitHub account from this FoxWin session?",
+                QMessageBox.Yes | QMessageBox.No,
+                QMessageBox.No,
+            )
+            if answer == QMessageBox.Yes:
+                self.github_token = None
+                self.github_username = None
+                self.github_status_label.setText("GitHub: not connected")
+                self.github_login_button.setText("Connect GitHub")
+            return
+
+        if self.github_worker is not None and self.github_worker.isRunning():
+            QMessageBox.information(self, "GitHub sign-in", "A GitHub sign-in is already in progress.")
+            return
+
+        self.github_login_button.setEnabled(False)
+        self.github_login_button.setText("Connecting...")
+        self.github_worker = GitHubDeviceFlowWorker()
+        self.github_worker.device_code_ready.connect(self._github_device_code_ready)
+        self.github_worker.authenticated.connect(self._github_authenticated)
+        self.github_worker.failed.connect(self._github_auth_failed)
+        self.github_worker.finished.connect(self._github_worker_finished)
+        self.github_worker.start()
+
+    def _github_device_code_ready(self, user_code: str, verification_uri: str, expires_in: int) -> None:
+        QDesktopServices.openUrl(QUrl(verification_uri))
+        QMessageBox.information(
+            self,
+            "Authorize FoxWin Installer",
+            "GitHub's authorization page has been opened.\n\n"
+            f"Enter this one-time code on GitHub:\n\n{user_code}\n\n"
+            f"The code expires in about {max(1, expires_in // 60)} minute(s). "
+            "Keep this code private and only enter it on github.com.",
+        )
+
+    def _github_authenticated(self, username: str, access_token: str) -> None:
+        self.github_token = access_token
+        self.github_username = username
+        self.github_status_label.setText(f"GitHub: connected as {username}")
+        self.github_login_button.setText("Disconnect GitHub")
+        QMessageBox.information(
+            self,
+            "GitHub connected",
+            f"FoxWin is connected to GitHub as {username}.\n\n"
+            "The authorization token is kept in memory for this session and is not written to a file.",
+        )
+
+    def _github_auth_failed(self, message: str) -> None:
+        self.github_status_label.setText("GitHub: not connected")
+        QMessageBox.warning(self, "GitHub sign-in failed", message)
+
+    def _github_worker_finished(self) -> None:
+        self.github_login_button.setEnabled(True)
+        if self.github_token is None:
+            self.github_login_button.setText("Connect GitHub")
 
     def create_porting_workspace(self) -> None:
         if not self.current_path:
