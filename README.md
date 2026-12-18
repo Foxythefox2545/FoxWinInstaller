@@ -4,7 +4,7 @@ A PySide6-based Windows Phone package inspection and Android porting assistant.
 
 > **Important:** XAP and APPX packages are not Android APKs. FoxWin inspects package metadata and content to help plan a port or rebuild. It does not claim to convert arbitrary Windows Phone binaries into working Android apps.
 
-## Current milestone: 0.12.0 — Android Project Upload
+## Current milestone: 0.13.0 — Reliable GitHub Sessions
 
 - Open .xap, .appx, and .msix packages.
 - Inspect manifests, framework clues, binaries, UI files, resources, and dependencies.
@@ -19,7 +19,7 @@ A PySide6-based Windows Phone package inspection and Android porting assistant.
 - Check generated Android projects for required Gradle files, Java 17+, Gradle availability, Android SDK Platform 35, and Android build-tools.
 - Connect a GitHub account from inside FoxWin using GitHub's Device Flow; no browser callback server or client secret is used.
 - Request access to repositories and GitHub Actions workflow files (`repo` and `workflow` scopes). The `repo` scope is broader and allows FoxWin to access private repositories.
-- Keep the access token in memory for the current app session only; FoxWin does not save it to a plaintext file.
+- Keep access and refresh tokens in memory for the current app session only; FoxWin does not save them to a plaintext file. Automatically refresh expiring GitHub OAuth sessions and retain rotated refresh tokens.
 - Load the signed-in user's repositories, including private repositories, inside FoxWin and select a target repository.
 - Create a new private GitHub repository by default from inside FoxWin, with a confirmation prompt and an initial README.
 - Upload a generated Android project from FoxWin to the selected repository as a single ZIP commit. Build caches, `local.properties`, and signing-key files are excluded.
