@@ -20,7 +20,10 @@ from core.android_project import AndroidProjectGenerator
 from core.game_porting import GamePortingAnalyzer
 from core.source_porting import SourcePortingAssistant
 from core.android_build_assistant import AndroidBuildAssistant
-from core.github_auth import GitHubDeviceFlowWorker, GitHubRepositoryWorker
+from core.github_auth import (
+    GitHubDeviceFlowWorker, GitHubRepositoryWorker,
+    GitHubCreateRepositoryWorker,
+)
 
 
 class FoxWinWindow(QMainWindow):
@@ -40,6 +43,7 @@ class FoxWinWindow(QMainWindow):
         self.github_username: str | None = None
         self.github_worker: GitHubDeviceFlowWorker | None = None
         self.github_repository_worker: GitHubRepositoryWorker | None = None
+        self.github_create_worker: GitHubCreateRepositoryWorker | None = None
         self.github_selected_repository: dict | None = None
         self.current_path: str | None = None
         self._build_ui()
@@ -113,6 +117,11 @@ class FoxWinWindow(QMainWindow):
         self.github_login_button.clicked.connect(self.connect_github)
         self.github_login_button.setStyleSheet('QPushButton { background: #20d6b0; color: #061521; border: 0; border-radius: 8px; padding: 10px 14px; font-weight: 700; } QPushButton:hover { background: #65ebcd; }')
         build_actions.addWidget(self.github_login_button)
+        self.github_create_repository_button = QPushButton("Create repository")
+        self.github_create_repository_button.setEnabled(False)
+        self.github_create_repository_button.clicked.connect(self.create_github_repository)
+        self.github_create_repository_button.setStyleSheet('QPushButton { background: #203750; color: #eaf5ff; border: 1px solid #3c617f; border-radius: 8px; padding: 10px 14px; font-weight: 700; } QPushButton:hover { background: #2d4d69; } QPushButton:disabled { color: #8293a3; background: #263545; }')
+        build_actions.addWidget(self.github_create_repository_button)
         self.github_repositories_button = QPushButton("Choose repository")
         self.github_repositories_button.setEnabled(False)
         self.github_repositories_button.clicked.connect(self.load_github_repositories)
@@ -386,6 +395,7 @@ class FoxWinWindow(QMainWindow):
                 self.github_username = None
                 self.github_selected_repository = None
                 self.github_repositories_button.setEnabled(False)
+                self.github_create_repository_button.setEnabled(False)
                 self.github_status_label.setText("GitHub: not connected")
                 self.github_login_button.setText("Connect GitHub")
             return
@@ -420,12 +430,86 @@ class FoxWinWindow(QMainWindow):
         self.github_status_label.setText(f"GitHub: connected as {username}")
         self.github_login_button.setText("Disconnect GitHub")
         self.github_repositories_button.setEnabled(True)
+        self.github_create_repository_button.setEnabled(True)
         QMessageBox.information(
             self,
             "GitHub connected",
             f"FoxWin is connected to GitHub as {username}.\n\n"
             "The authorization token is kept in memory for this session and is not written to a file.",
         )
+
+    def create_github_repository(self) -> None:
+        if not self.github_token:
+            QMessageBox.information(self, "GitHub", "Connect your GitHub account first.")
+            return
+        if self.github_create_worker is not None and self.github_create_worker.isRunning():
+            QMessageBox.information(self, "Create repository", "A repository is already being created.")
+            return
+
+        name, accepted = QInputDialog.getText(
+            self, "Create GitHub repository", "Repository name:"
+        )
+        if not accepted:
+            return
+        name = name.strip()
+        if not name:
+            QMessageBox.warning(self, "Create repository", "Enter a repository name.")
+            return
+
+        description, accepted = QInputDialog.getText(
+            self, "Repository description", "Description (optional):"
+        )
+        if not accepted:
+            return
+
+        answer = QMessageBox.question(
+            self,
+            "Confirm repository creation",
+            f"Create the PUBLIC GitHub repository '{name}' under {self.github_username}?\n\n"
+            "FoxWin will create it with an initial README. You can change its visibility later on GitHub.",
+            QMessageBox.Yes | QMessageBox.No,
+            QMessageBox.No,
+        )
+        if answer != QMessageBox.Yes:
+            return
+
+        self.github_create_repository_button.setEnabled(False)
+        self.github_create_repository_button.setText("Creating...")
+        self.github_create_worker = GitHubCreateRepositoryWorker(
+            self.github_token, name, description.strip()
+        )
+        self.github_create_worker.repository_created.connect(self._github_repository_created)
+        self.github_create_worker.failed.connect(self._github_repository_create_failed)
+        self.github_create_worker.finished.connect(self._github_repository_create_finished)
+        self.github_create_worker.start()
+
+    def _github_repository_created(self, repository: dict) -> None:
+        self.github_selected_repository = repository
+        full_name = repository["full_name"]
+        self.github_status_label.setText(
+            f"GitHub: {self.github_username} • {full_name}"
+        )
+        self.summary.setText(f"Created and selected public repository: {full_name}")
+        self._show_rows([
+            ("GitHub account", self.github_username or ""),
+            ("Created repository", full_name),
+            ("Visibility", "Public"),
+            ("Default branch", repository.get("default_branch", "main")),
+            ("Description", repository.get("description") or "No description"),
+            ("Next step", "Upload the Android project from FoxWin, then request its cloud APK build."),
+        ])
+        QMessageBox.information(
+            self, "Repository created",
+            f"Created and selected {full_name}.\n\n"
+            "No project files have been uploaded yet."
+        )
+
+    def _github_repository_create_failed(self, message: str) -> None:
+        QMessageBox.warning(self, "Could not create repository", message)
+
+    def _github_repository_create_finished(self) -> None:
+        self.github_create_repository_button.setEnabled(self.github_token is not None)
+        self.github_create_repository_button.setText("Create repository")
 
     def load_github_repositories(self) -> None:
         if not self.github_token:
