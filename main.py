@@ -11,15 +11,17 @@ from PySide6.QtWidgets import (
 
 from core.package_inspector import PackageInspector, PackageInspectionError
 from core.analyzer import PackageAnalyzer
+from core.compatibility import CompatibilityAdvisor
 
 
 class FoxWinWindow(QMainWindow):
     def __init__(self) -> None:
         super().__init__()
-        self.setWindowTitle("FoxWin Installer — Package Analyzer")
-        self.resize(980, 720)
+        self.setWindowTitle("FoxWin Installer — Porting Assistant")
+        self.resize(1100, 760)
         self.inspector = PackageInspector()
         self.analyzer = PackageAnalyzer()
+        self.advisor = CompatibilityAdvisor()
         self.current_path: str | None = None
         self._build_ui()
 
@@ -31,7 +33,7 @@ class FoxWinWindow(QMainWindow):
 
         heading = QLabel("FoxWin Installer")
         heading.setStyleSheet("font-size: 28px; font-weight: 700; color: #20c9f3;")
-        subtitle = QLabel("Windows Phone package inspection and Android porting analysis")
+        subtitle = QLabel("Windows Phone package inspection and Android porting guidance")
         subtitle.setStyleSheet("color: #a9bfd0; font-size: 13px;")
         layout.addWidget(heading)
         layout.addWidget(subtitle)
@@ -47,10 +49,13 @@ class FoxWinWindow(QMainWindow):
         self.analyze_button = QPushButton("Analyze contents")
         self.analyze_button.setEnabled(False)
         self.analyze_button.clicked.connect(self.analyze_package)
-        for button in (self.open_button, self.analyze_button):
+        self.port_button = QPushButton("Generate porting report")
+        self.port_button.setEnabled(False)
+        self.port_button.clicked.connect(self.generate_porting_report)
+        for button in (self.open_button, self.analyze_button, self.port_button):
             button.setStyleSheet(
                 "QPushButton { background: #19bde8; color: #061521; border: 0; "
-                "border-radius: 8px; padding: 10px 18px; font-weight: 700; }"
+                "border-radius: 8px; padding: 10px 16px; font-weight: 700; }"
                 "QPushButton:hover { background: #55d8f7; }"
                 "QPushButton:disabled { background: #405568; color: #a7b6c4; }"
             )
@@ -58,6 +63,7 @@ class FoxWinWindow(QMainWindow):
         self.file_label.setStyleSheet("color: #dceaf5;")
         actions.addWidget(self.open_button)
         actions.addWidget(self.analyze_button)
+        actions.addWidget(self.port_button)
         actions.addWidget(self.file_label, 1)
         panel_layout.addLayout(actions)
 
@@ -78,7 +84,7 @@ class FoxWinWindow(QMainWindow):
         panel_layout.addWidget(self.table, 1)
         layout.addWidget(panel, 1)
 
-        foot = QLabel("Analysis is advisory. Windows binaries are not directly executable on Android.")
+        foot = QLabel("Porting guidance is advisory. Windows binaries are not directly executable on Android.")
         foot.setStyleSheet("color: #7892a8; font-size: 11px;")
         layout.addWidget(foot)
         self.setCentralWidget(root)
@@ -89,6 +95,7 @@ class FoxWinWindow(QMainWindow):
         for row, (key, value) in enumerate(rows):
             self.table.setItem(row, 0, QTableWidgetItem(key))
             self.table.setItem(row, 1, QTableWidgetItem(value))
+        self.table.resizeRowsToContents()
         self.table.resizeColumnsToContents()
 
     def open_package(self) -> None:
@@ -106,6 +113,7 @@ class FoxWinWindow(QMainWindow):
 
         self.current_path = path
         self.analyze_button.setEnabled(True)
+        self.port_button.setEnabled(True)
         self.file_label.setText(Path(path).name)
         self.summary.setText(
             f"{result.package_type} • {result.file_count} archive entries • {result.size_bytes:,} bytes"
@@ -144,7 +152,30 @@ class FoxWinWindow(QMainWindow):
             ("Uncompressed package size", f"{report.total_uncompressed_bytes:,} bytes"),
         ]
         rows.extend((f"Porting warning {i + 1}", warning) for i, warning in enumerate(report.warnings))
-        self.summary.setText("Analysis complete. Review the findings before planning an Android port.")
+        self.summary.setText("Package analysis complete.")
+        self._show_rows(rows)
+
+    def generate_porting_report(self) -> None:
+        if not self.current_path:
+            return
+        try:
+            report = self.advisor.analyze(self.current_path)
+        except (PackageInspectionError, OSError) as exc:
+            QMessageBox.warning(self, "Porting report failed", str(exc))
+            return
+
+        rows = []
+        for index, finding in enumerate(report.findings, start=1):
+            rows.extend([
+                (f"Recommendation {index} — {finding.area}", finding.Android_direction),
+                (f"Evidence {index}", finding.evidence),
+                (f"Estimated effort {index}", finding.effort),
+                (f"Confidence {index}", finding.confidence),
+            ])
+        rows.append(("Important limitation", report.general_note))
+        self.summary.setText(
+            f"Porting report generated: {len(report.findings)} compatibility area(s) identified."
+        )
         self._show_rows(rows)
 
 
