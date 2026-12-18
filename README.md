@@ -4,7 +4,7 @@ A PySide6-based Windows Phone package inspection and Android porting assistant.
 
 > **Important:** XAP and APPX packages are not Android APKs. FoxWin inspects package metadata and content to help plan a port or rebuild. It does not claim to convert arbitrary Windows Phone binaries into working Android apps.
 
-## Current milestone: 0.9.0 — GitHub Sign-in
+## Current milestone: 0.10.0 — GitHub Repository Picker
 
 - Open .xap, .appx, and .msix packages.
 - Inspect manifests, framework clues, binaries, UI files, resources, and dependencies.
@@ -20,6 +20,8 @@ A PySide6-based Windows Phone package inspection and Android porting assistant.
 - Connect a GitHub account from inside FoxWin using GitHub's Device Flow; no browser callback server or client secret is used.
 - Request access to public repositories and GitHub Actions workflow files (`public_repo` and `workflow` scopes); private repository access is not requested.
 - Keep the access token in memory for the current app session only; FoxWin does not save it to a plaintext file.
+- Load the signed-in user's public repositories inside FoxWin and select a target repository for a later publishing step.
+- Show the selected repository and its default branch; selecting a repository does not upload or modify any files.
 - Save a `BUILD_READINESS_REPORT.md` with missing prerequisites and next steps, without running a build or installing software.
 - Include Gradle project files, an Android manifest, a Java MainActivity, app resources, build notes, and selected assets.
 - Refuse non-empty destination folders and validate copied asset paths.
@@ -46,6 +48,7 @@ python main.py
 6. Read the generated BUILDING.md and start rebuilding the original app's functionality in Java.\n7. Optionally select **Analyze source code** and choose a folder containing source code to create `SOURCE_PORTING_PLAN.md`.
 8. Select **Check Android build readiness**, choose the generated Android project folder, and optionally choose your Android SDK folder if it is not configured in environment variables.
 9. Select **Connect GitHub** and approve FoxWin in GitHub to link your account for this session.
+10. Select **Choose repository** to load public repositories and choose a target for a future publishing step. This milestone only selects a repository; it does not upload files.
 
 ## Android build requirements
 
@@ -88,7 +91,8 @@ tests/
 6. Game asset inventory and heuristic engine clues. **(Current)**
 7. Source-level porting helpers. **(Complete)**
 8. Android build prerequisite checker. **(Complete)**
-9. GitHub Device Flow sign-in. **(Current)**
+9. GitHub Device Flow sign-in. **(Complete)**
+10. GitHub public repository picker. **(Current)**
 
 ## License
 
