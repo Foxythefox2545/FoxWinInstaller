@@ -8,7 +8,7 @@ from PySide6.QtCore import QUrl
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
     QApplication, QFileDialog, QFrame, QHBoxLayout, QLabel,
-    QMainWindow, QMessageBox, QPushButton, QTableWidget,
+    QInputDialog, QMainWindow, QMessageBox, QPushButton, QTableWidget,
     QTableWidgetItem, QVBoxLayout, QWidget,
 )
 
@@ -20,7 +20,7 @@ from core.android_project import AndroidProjectGenerator
 from core.game_porting import GamePortingAnalyzer
 from core.source_porting import SourcePortingAssistant
 from core.android_build_assistant import AndroidBuildAssistant
-from core.github_auth import GitHubDeviceFlowWorker
+from core.github_auth import GitHubDeviceFlowWorker, GitHubRepositoryWorker
 
 
 class FoxWinWindow(QMainWindow):
@@ -39,6 +39,8 @@ class FoxWinWindow(QMainWindow):
         self.github_token: str | None = None
         self.github_username: str | None = None
         self.github_worker: GitHubDeviceFlowWorker | None = None
+        self.github_repository_worker: GitHubRepositoryWorker | None = None
+        self.github_selected_repository: dict | None = None
         self.current_path: str | None = None
         self._build_ui()
 
@@ -111,6 +113,11 @@ class FoxWinWindow(QMainWindow):
         self.github_login_button.clicked.connect(self.connect_github)
         self.github_login_button.setStyleSheet('QPushButton { background: #20d6b0; color: #061521; border: 0; border-radius: 8px; padding: 10px 14px; font-weight: 700; } QPushButton:hover { background: #65ebcd; }')
         build_actions.addWidget(self.github_login_button)
+        self.github_repositories_button = QPushButton("Choose repository")
+        self.github_repositories_button.setEnabled(False)
+        self.github_repositories_button.clicked.connect(self.load_github_repositories)
+        self.github_repositories_button.setStyleSheet('QPushButton { background: #203750; color: #eaf5ff; border: 1px solid #3c617f; border-radius: 8px; padding: 10px 14px; font-weight: 700; } QPushButton:hover { background: #2d4d69; } QPushButton:disabled { color: #8293a3; background: #263545; }')
+        build_actions.addWidget(self.github_repositories_button)
         self.github_status_label = QLabel("GitHub: not connected")
         self.github_status_label.setStyleSheet("color: #a9bfd0; padding-left: 6px;")
         build_actions.addWidget(self.github_status_label)
@@ -377,6 +384,8 @@ class FoxWinWindow(QMainWindow):
             if answer == QMessageBox.Yes:
                 self.github_token = None
                 self.github_username = None
+                self.github_selected_repository = None
+                self.github_repositories_button.setEnabled(False)
                 self.github_status_label.setText("GitHub: not connected")
                 self.github_login_button.setText("Connect GitHub")
             return
@@ -410,12 +419,83 @@ class FoxWinWindow(QMainWindow):
         self.github_username = username
         self.github_status_label.setText(f"GitHub: connected as {username}")
         self.github_login_button.setText("Disconnect GitHub")
+        self.github_repositories_button.setEnabled(True)
         QMessageBox.information(
             self,
             "GitHub connected",
             f"FoxWin is connected to GitHub as {username}.\n\n"
             "The authorization token is kept in memory for this session and is not written to a file.",
         )
+
+    def load_github_repositories(self) -> None:
+        if not self.github_token:
+            QMessageBox.information(self, "GitHub", "Connect your GitHub account first.")
+            return
+        if self.github_repository_worker is not None and self.github_repository_worker.isRunning():
+            QMessageBox.information(self, "GitHub repositories", "The repository list is already loading.")
+            return
+
+        self.github_repositories_button.setEnabled(False)
+        self.github_repositories_button.setText("Loading...")
+        self.github_repository_worker = GitHubRepositoryWorker(self.github_token)
+        self.github_repository_worker.repositories_loaded.connect(self._github_repositories_loaded)
+        self.github_repository_worker.failed.connect(self._github_repositories_failed)
+        self.github_repository_worker.finished.connect(self._github_repositories_finished)
+        self.github_repository_worker.start()
+
+    def _github_repositories_loaded(self, repositories: list) -> None:
+        if not repositories:
+            QMessageBox.information(
+                self,
+                "GitHub repositories",
+                "No public repositories were returned for this account. "
+                "Private repositories are not requested by this FoxWin version.",
+            )
+            return
+
+        labels = []
+        by_label = {}
+        for repository in repositories:
+            full_name = repository["full_name"]
+            description = repository.get("description") or "No description"
+            label = f"{full_name} — {description[:75]}"
+            labels.append(label)
+            by_label[label] = repository
+
+        current_label = None
+        if self.github_selected_repository:
+            selected_name = self.github_selected_repository.get("full_name")
+            current_label = next((label for label in labels if label.startswith(selected_name + " —")), None)
+        chosen, accepted = QInputDialog.getItem(
+            self,
+            "Choose GitHub repository",
+            "Select a public repository for the next FoxWin publishing step:",
+            labels,
+            labels.index(current_label) if current_label in labels else 0,
+            False,
+        )
+        if accepted and chosen in by_label:
+            self.github_selected_repository = by_label[chosen]
+            self.github_status_label.setText(
+                f"GitHub: {self.github_username} • {self.github_selected_repository['full_name']}"
+            )
+            self.summary.setText(
+                "GitHub repository selected. FoxWin has not uploaded or changed any files."
+            )
+            self._show_rows([
+                ("GitHub account", self.github_username or ""),
+                ("Selected repository", self.github_selected_repository["full_name"]),
+                ("Default branch", self.github_selected_repository.get("default_branch", "main")),
+                ("Description", self.github_selected_repository.get("description") or "No description"),
+                ("Next step", "Add a review-before-publish workflow; no repository content has been changed."),
+            ])
+
+    def _github_repositories_failed(self, message: str) -> None:
+        QMessageBox.warning(self, "Could not load repositories", message)
+
+    def _github_repositories_finished(self) -> None:
+        self.github_repositories_button.setEnabled(self.github_token is not None)
+        self.github_repositories_button.setText("Choose repository")
 
     def _github_auth_failed(self, message: str) -> None:
         self.github_status_label.setText("GitHub: not connected")
