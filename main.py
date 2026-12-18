@@ -13,6 +13,7 @@ from core.package_inspector import PackageInspector, PackageInspectionError
 from core.analyzer import PackageAnalyzer
 from core.compatibility import CompatibilityAdvisor
 from core.port_workspace import PortWorkspaceBuilder
+from core.android_project import AndroidProjectGenerator
 
 
 class FoxWinWindow(QMainWindow):
@@ -24,6 +25,7 @@ class FoxWinWindow(QMainWindow):
         self.analyzer = PackageAnalyzer()
         self.advisor = CompatibilityAdvisor()
         self.workspace_builder = PortWorkspaceBuilder()
+        self.android_generator = AndroidProjectGenerator()
         self.current_path: str | None = None
         self._build_ui()
 
@@ -57,7 +59,10 @@ class FoxWinWindow(QMainWindow):
         self.workspace_button = QPushButton("Create porting workspace")
         self.workspace_button.setEnabled(False)
         self.workspace_button.clicked.connect(self.create_porting_workspace)
-        for button in (self.open_button, self.analyze_button, self.port_button, self.workspace_button):
+        self.android_button = QPushButton("Generate Android project")
+        self.android_button.setEnabled(False)
+        self.android_button.clicked.connect(self.generate_android_project)
+        for button in (self.open_button, self.analyze_button, self.port_button, self.workspace_button, self.android_button):
             button.setStyleSheet(
                 "QPushButton { background: #19bde8; color: #061521; border: 0; "
                 "border-radius: 8px; padding: 10px 14px; font-weight: 700; }"
@@ -70,6 +75,7 @@ class FoxWinWindow(QMainWindow):
         actions.addWidget(self.analyze_button)
         actions.addWidget(self.port_button)
         actions.addWidget(self.workspace_button)
+        actions.addWidget(self.android_button)
         actions.addWidget(self.file_label, 1)
         panel_layout.addLayout(actions)
 
@@ -121,6 +127,7 @@ class FoxWinWindow(QMainWindow):
         self.analyze_button.setEnabled(True)
         self.port_button.setEnabled(True)
         self.workspace_button.setEnabled(True)
+        self.android_button.setEnabled(True)
         self.file_label.setText(Path(path).name)
         self.summary.setText(
             f"{result.package_type} • {result.file_count} archive entries • {result.size_bytes:,} bytes"
@@ -184,6 +191,38 @@ class FoxWinWindow(QMainWindow):
             f"Porting report generated: {len(report.findings)} compatibility area(s) identified."
         )
         self._show_rows(rows)
+
+
+    def generate_android_project(self) -> None:
+        workspace = QFileDialog.getExistingDirectory(
+            self, "Select an existing FoxWin porting workspace", str(Path.home())
+        )
+        if not workspace:
+            return
+        destination = QFileDialog.getExistingDirectory(
+            self, "Choose an empty folder for the Android project", str(Path.home())
+        )
+        if not destination:
+            return
+        try:
+            created = self.android_generator.generate(workspace, destination)
+        except (PackageInspectionError, OSError) as exc:
+            QMessageBox.warning(self, "Android project generation failed", str(exc))
+            return
+
+        self.summary.setText(f"Android starter project created: {created}")
+        self._show_rows([
+            ("Project folder", str(created)),
+            ("Java entry point", str(created / "app/src/main/java/com/foxwin/generatedport/MainActivity.java")),
+            ("Android manifest", str(created / "app/src/main/AndroidManifest.xml")),
+            ("Build instructions", str(created / "BUILDING.md")),
+            ("Assets", "Selected static assets copied into app/src/main/assets/ported"),
+            ("APK status", "Not built. Android SDK and Gradle must be configured separately."),
+        ])
+        QMessageBox.information(
+            self, "Android project ready",
+            "The Java Android starter project was generated. Read BUILDING.md for build requirements."
+        )
 
     def create_porting_workspace(self) -> None:
         if not self.current_path:
