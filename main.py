@@ -22,7 +22,7 @@ from core.source_porting import SourcePortingAssistant
 from core.android_build_assistant import AndroidBuildAssistant
 from core.github_auth import (
     GitHubDeviceFlowWorker, GitHubRepositoryWorker,
-    GitHubCreateRepositoryWorker,
+    GitHubCreateRepositoryWorker, GitHubUploadAndroidProjectWorker,
 )
 
 
@@ -44,6 +44,7 @@ class FoxWinWindow(QMainWindow):
         self.github_worker: GitHubDeviceFlowWorker | None = None
         self.github_repository_worker: GitHubRepositoryWorker | None = None
         self.github_create_worker: GitHubCreateRepositoryWorker | None = None
+        self.github_upload_worker: GitHubUploadAndroidProjectWorker | None = None
         self.github_selected_repository: dict | None = None
         self.current_path: str | None = None
         self._build_ui()
@@ -127,6 +128,11 @@ class FoxWinWindow(QMainWindow):
         self.github_repositories_button.clicked.connect(self.load_github_repositories)
         self.github_repositories_button.setStyleSheet('QPushButton { background: #203750; color: #eaf5ff; border: 1px solid #3c617f; border-radius: 8px; padding: 10px 14px; font-weight: 700; } QPushButton:hover { background: #2d4d69; } QPushButton:disabled { color: #8293a3; background: #263545; }')
         build_actions.addWidget(self.github_repositories_button)
+        self.github_upload_button = QPushButton("Upload Android project")
+        self.github_upload_button.setEnabled(False)
+        self.github_upload_button.clicked.connect(self.upload_android_project_to_github)
+        self.github_upload_button.setStyleSheet('QPushButton { background: #20d6b0; color: #061521; border: 0; border-radius: 8px; padding: 10px 14px; font-weight: 700; } QPushButton:hover { background: #65ebcd; } QPushButton:disabled { background: #405568; color: #a7b6c4; }')
+        build_actions.addWidget(self.github_upload_button)
         self.github_status_label = QLabel("GitHub: not connected")
         self.github_status_label.setStyleSheet("color: #a9bfd0; padding-left: 6px;")
         build_actions.addWidget(self.github_status_label)
@@ -396,6 +402,7 @@ class FoxWinWindow(QMainWindow):
                 self.github_selected_repository = None
                 self.github_repositories_button.setEnabled(False)
                 self.github_create_repository_button.setEnabled(False)
+                self.github_upload_button.setEnabled(False)
                 self.github_status_label.setText("GitHub: not connected")
                 self.github_login_button.setText("Connect GitHub")
             return
@@ -431,6 +438,7 @@ class FoxWinWindow(QMainWindow):
         self.github_login_button.setText("Disconnect GitHub")
         self.github_repositories_button.setEnabled(True)
         self.github_create_repository_button.setEnabled(True)
+        self.github_upload_button.setEnabled(self.github_selected_repository is not None)
         QMessageBox.information(
             self,
             "GitHub connected",
@@ -489,6 +497,7 @@ class FoxWinWindow(QMainWindow):
         self.github_status_label.setText(
             f"GitHub: {self.github_username} • {full_name}"
         )
+        self.github_upload_button.setEnabled(self.github_token is not None)
         self.summary.setText(f"Created and selected private repository: {full_name}")
         self._show_rows([
             ("GitHub account", self.github_username or ""),
@@ -562,6 +571,7 @@ class FoxWinWindow(QMainWindow):
             self.github_status_label.setText(
                 f"GitHub: {self.github_username} • {self.github_selected_repository['full_name']}"
             )
+            self.github_upload_button.setEnabled(self.github_token is not None)
             self.summary.setText(
                 "GitHub repository selected. FoxWin has not uploaded or changed any files."
             )
@@ -570,7 +580,8 @@ class FoxWinWindow(QMainWindow):
                 ("Selected repository", self.github_selected_repository["full_name"]),
                 ("Default branch", self.github_selected_repository.get("default_branch", "main")),
                 ("Description", self.github_selected_repository.get("description") or "No description"),
-                ("Next step", "Add a review-before-publish workflow; no repository content has been changed."),
+                ("Visibility", "Private" if self.github_selected_repository.get("private") else "Public"),
+            ("Next step", "Upload the Android project with the new Upload Android project button."),
             ])
 
     def _github_repositories_failed(self, message: str) -> None:
@@ -579,6 +590,87 @@ class FoxWinWindow(QMainWindow):
     def _github_repositories_finished(self) -> None:
         self.github_repositories_button.setEnabled(self.github_token is not None)
         self.github_repositories_button.setText("Choose repository")
+
+
+
+    def upload_android_project_to_github(self) -> None:
+        if not self.github_token:
+            QMessageBox.information(self, "GitHub", "Connect your GitHub account first.")
+            return
+        if not self.github_selected_repository:
+            QMessageBox.information(self, "GitHub", "Choose a repository first.")
+            return
+        if self.github_upload_worker is not None and self.github_upload_worker.isRunning():
+            QMessageBox.information(self, "Upload Android project", "An upload is already running.")
+            return
+
+        start_folder = "D:/FoxWinInstaller/sonic4-1_android"
+        if not Path(start_folder).is_dir():
+            start_folder = str(Path.home())
+        project_folder = QFileDialog.getExistingDirectory(
+            self, "Select the generated Android project folder", start_folder
+        )
+        if not project_folder:
+            return
+
+        repository = self.github_selected_repository
+        full_name = repository["full_name"]
+        branch = repository.get("default_branch") or "main"
+        visibility = "private" if repository.get("private") else "public"
+        answer = QMessageBox.question(
+            self,
+            "Confirm Android project upload",
+            f"Upload this Android project to {full_name} ({visibility})?\\n\\n"
+            "FoxWin will create or replace sonic4-1_android.zip in the repository. "
+            "The archive excludes build caches, local.properties, and signing-key files. "
+            "A successful upload automatically starts the GitHub Actions APK build.",
+            QMessageBox.Yes | QMessageBox.No,
+            QMessageBox.No,
+        )
+        if answer != QMessageBox.Yes:
+            return
+
+        self.github_upload_button.setEnabled(False)
+        self.github_upload_button.setText("Uploading...")
+        self.github_upload_worker = GitHubUploadAndroidProjectWorker(
+            self.github_token, full_name, branch, project_folder
+        )
+        self.github_upload_worker.uploaded.connect(self._github_android_project_uploaded)
+        self.github_upload_worker.failed.connect(self._github_android_project_upload_failed)
+        self.github_upload_worker.finished.connect(self._github_android_project_upload_finished)
+        self.github_upload_worker.start()
+
+    def _github_android_project_uploaded(self, result: dict) -> None:
+        self.summary.setText(
+            f"Android project uploaded to {result['repository']}. GitHub Actions should start the APK build."
+        )
+        rows = [
+            ("Repository", result["repository"]),
+            ("Branch", result["branch"]),
+            ("Project files", str(result["file_count"])),
+            ("Uncompressed size", f"{result['source_bytes']:,} bytes"),
+            ("Uploaded archive", f"{result['archive_bytes']:,} bytes"),
+            ("APK build", "Triggered by the upload; check GitHub Actions for the result."),
+        ]
+        if result.get("url"):
+            rows.append(("Uploaded archive", result["url"]))
+        self._show_rows(rows)
+        QMessageBox.information(
+            self,
+            "Android project uploaded",
+            f"Uploaded {result['file_count']} project file(s) to {result['repository']}.\\n\\n"
+            "The upload should automatically trigger the GitHub Actions APK build. "
+            "The APK will be available as a workflow artifact if the build succeeds.",
+        )
+
+    def _github_android_project_upload_failed(self, message: str) -> None:
+        QMessageBox.warning(self, "Android project upload failed", message)
+
+    def _github_android_project_upload_finished(self) -> None:
+        self.github_upload_button.setEnabled(
+            self.github_token is not None and self.github_selected_repository is not None
+        )
+        self.github_upload_button.setText("Upload Android project")
 
     def _github_auth_failed(self, message: str) -> None:
         self.github_status_label.setText("GitHub: not connected")
