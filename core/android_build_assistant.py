@@ -56,7 +56,7 @@ class AndroidBuildAssistant:
                 result = subprocess.run([java, '-version'], capture_output=True, text=True, timeout=5, check=False)
                 line = ((result.stderr or result.stdout).strip().splitlines() or ['Version unavailable'])[0]
                 import re
-                match = re.search(r'version \\"?(?:1\\.)?(\\d+)', line)
+                match = re.search(r'(\\d+)', line)
                 version = int(match.group(1)) if match else 0
                 status = 'PASS' if result.returncode == 0 and version >= 17 else ('MISSING' if version and version < 17 else 'CHECK')
                 checks.append(Check('Java', status, line + (' (JDK 17+ requirement met).' if status == 'PASS' else '')))
@@ -85,5 +85,5 @@ class AndroidBuildAssistant:
             lines.append('| ' + item.name + ' | ' + item.status + ' | ' + details + ' |')
         lines.extend(['', '## Next step', '', 'Resolve each MISSING item and run the check again.' if report.blockers else 'Review CHECK items, then follow BUILDING.md to build manually.', ''])
         output = report.project / 'BUILD_READINESS_REPORT.md'
-        output.write_text('\\n'.join(lines), encoding='utf-8')
+        output.write_text(chr(10).join(lines), encoding='utf-8')
         return output
