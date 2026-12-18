@@ -13,7 +13,7 @@ GITHUB_CLIENT_ID = "Ov23liIMjwouPyGi1Abp"
 GITHUB_DEVICE_CODE_URL = "https://github.com/login/device/code"
 GITHUB_ACCESS_TOKEN_URL = "https://github.com/login/oauth/access_token"
 GITHUB_API_URL = "https://api.github.com"
-GITHUB_SCOPES = "public_repo workflow"
+GITHUB_SCOPES = "repo workflow"
 
 
 class GitHubDeviceFlowWorker(QThread):
@@ -146,7 +146,7 @@ class GitHubRepositoryWorker(QThread):
 
     def run(self) -> None:
         request = urllib.request.Request(
-            f"{GITHUB_API_URL}/user/repos?visibility=public&sort=updated&per_page=100",
+            f"{GITHUB_API_URL}/user/repos?visibility=all&sort=updated&per_page=100",
             headers={
                 "Accept": "application/vnd.github+json",
                 "Authorization": f"Bearer {self.access_token}",
@@ -202,7 +202,7 @@ class GitHubCreateRepositoryWorker(QThread):
         payload = json.dumps({
             "name": self.name,
             "description": self.description,
-            "private": False,
+            "private": True,
             "auto_init": True,
         }).encode("utf-8")
         request = urllib.request.Request(
@@ -239,7 +239,7 @@ class GitHubCreateRepositoryWorker(QThread):
             if exc.code == 401:
                 message = "GitHub rejected the session token. Please reconnect."
             elif exc.code == 403:
-                message = "GitHub denied repository creation. Reconnect and approve the requested public_repo permission."
+                message = "GitHub denied repository creation. Reconnect and approve the requested repo permission for private repository access."
             elif exc.code == 422:
                 message = detail or "That repository name is unavailable or invalid."
             else:
