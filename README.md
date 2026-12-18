@@ -4,7 +4,7 @@ A PySide6-based Windows Phone package inspection and Android porting assistant.
 
 > **Important:** XAP and APPX packages are not Android APKs. FoxWin inspects package metadata and content to help plan a port or rebuild. It does not claim to convert arbitrary Windows Phone binaries into working Android apps.
 
-## Current milestone: 0.6.0 — Game Porting Analyzer
+## Current milestone: 0.7.0 — Source Porting Assistant
 
 - Open .xap, .appx, and .msix packages.
 - Inspect manifests, framework clues, binaries, UI files, resources, and dependencies.
@@ -13,6 +13,9 @@ A PySide6-based Windows Phone package inspection and Android porting assistant.
 - Generate a Java Android project scaffold from an existing FoxWin workspace.
 - Inventory imported game assets, summarize file types, and report cautious engine/technology clues.
 - Save a `GAME_PORTING_REPORT.md` in the generated Android project folder.
+- Scan authorized source folders for supported code and project files, with common build/cache folders excluded.
+- Detect cautious technology clues such as Silverlight, XNA/MonoGame, Unity, Unreal, Godot, and Android.
+- Generate a `SOURCE_PORTING_PLAN.md` with an inventory and practical Android rebuild checklist.
 - Include Gradle project files, an Android manifest, a Java MainActivity, app resources, build notes, and selected assets.
 - Refuse non-empty destination folders and validate copied asset paths.
 - Never extract or execute Windows binaries.
@@ -35,7 +38,7 @@ python main.py
 3. Select **Generate Android project**.
 4. Choose the porting workspace created in step 2.
 5. Choose a different empty folder for the Android project.
-6. Read the generated BUILDING.md and start rebuilding the original app's functionality in Java.
+6. Read the generated BUILDING.md and start rebuilding the original app's functionality in Java.\n7. Optionally select **Analyze source code** and choose a folder containing source code to create `SOURCE_PORTING_PLAN.md`.
 
 ## Android build requirements
 
