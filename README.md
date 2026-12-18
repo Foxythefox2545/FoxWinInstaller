@@ -1,17 +1,17 @@
 # FoxWin Installer
 
-A PySide6-based Windows Phone package inspection and porting assistant.
+A PySide6-based Windows Phone package inspection and Android porting assistant.
 
 > **Important:** XAP and APPX packages are not Android APKs. FoxWin inspects package metadata and content to help plan a port or rebuild. It does not claim to convert arbitrary Windows Phone binaries into working Android apps.
 
-## Current milestone: 0.2.0 — Package Analyzer
+## Current milestone: 0.3.0 — Android Porting Assistant
 
 - Open `.xap`, `.appx`, and `.msix` packages.
 - Read Windows Phone `WMAppManifest.xml` and Windows app `AppxManifest.xml`.
-- Identify likely package family and framework indicators.
-- List compiled binaries, UI files, resources, dependency indicators, and notable manifest files.
-- Generate advisory warnings for Android port planning.
-- Inspect archives without extracting or modifying their contents.
+- Identify likely package family, framework, binaries, UI files, resources, and dependency indicators.
+- Generate heuristic Android porting recommendations for UI, storage, networking, media, sensors, background work, games, and Windows Runtime APIs.
+- Show evidence markers, estimated effort, and confidence for each recommendation.
+- Inspect archives without extracting or executing their contents.
 
 ## Requirements
 
@@ -26,7 +26,7 @@ python main.py
 
 ## Android status
 
-The UI uses PySide6/Qt. Producing an Android APK still requires a compatible Qt-for-Android deployment setup and Android SDK/NDK build tools. These are not bundled here. The analyzer is a desktop milestone and does not itself execute or convert Windows binaries.
+The UI uses PySide6/Qt. Producing an Android APK still requires a compatible Qt-for-Android deployment setup and Android SDK/NDK build tools. These are not bundled here. The current application is a desktop analysis tool; it does not decompile Windows binaries, translate source code, or build an APK.
 
 ## Project layout
 
@@ -36,9 +36,11 @@ core/
   __init__.py
   package_inspector.py
   analyzer.py
+  compatibility.py
 tests/
   test_package_inspector.py
   test_analyzer.py
+  test_compatibility.py
 .github/
   workflows/
     tests.yml
@@ -46,9 +48,9 @@ tests/
 
 ## Roadmap
 
-1. Package inspection and manifest parsing.
-2. Dependency and framework analysis. **(Current)**
-3. Porting guidance and compatibility report.
+1. Package inspection and manifest parsing. **(Complete)**
+2. Dependency and framework analysis. **(Complete)**
+3. Porting guidance and compatibility report. **(Current)**
 4. PC-assisted Android rebuild workflow.
 5. Android deployment after a compatible toolchain is configured.
 
