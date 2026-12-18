@@ -4,7 +4,7 @@ A PySide6-based Windows Phone package inspection and Android porting assistant.
 
 > **Important:** XAP and APPX packages are not Android APKs. FoxWin inspects package metadata and content to help plan a port or rebuild. It does not claim to convert arbitrary Windows Phone binaries into working Android apps.
 
-## Current milestone: 0.11.0 — Private GitHub Repositories
+## Current milestone: 0.12.0 — Android Project Upload
 
 - Open .xap, .appx, and .msix packages.
 - Inspect manifests, framework clues, binaries, UI files, resources, and dependencies.
@@ -22,7 +22,9 @@ A PySide6-based Windows Phone package inspection and Android porting assistant.
 - Keep the access token in memory for the current app session only; FoxWin does not save it to a plaintext file.
 - Load the signed-in user's repositories, including private repositories, inside FoxWin and select a target repository.
 - Create a new private GitHub repository by default from inside FoxWin, with a confirmation prompt and an initial README.
-- Show the selected repository and its default branch. Repository creation is performed by FoxWin, but project files are not uploaded in this milestone.
+- Upload a generated Android project from FoxWin to the selected repository as a single ZIP commit. Build caches, `local.properties`, and signing-key files are excluded.
+- Automatically trigger the GitHub Actions Android APK workflow when the project archive is uploaded.
+- Build the debug APK in GitHub Actions using hosted Java, Gradle, and Android SDK tools; the resulting APK is published as a workflow artifact when the build succeeds.
 - Save a `BUILD_READINESS_REPORT.md` with missing prerequisites and next steps, without running a build or installing software.
 - Include Gradle project files, an Android manifest, a Java MainActivity, app resources, build notes, and selected assets.
 - Refuse non-empty destination folders and validate copied asset paths.
@@ -49,7 +51,9 @@ python main.py
 6. Read the generated BUILDING.md and start rebuilding the original app's functionality in Java.\n7. Optionally select **Analyze source code** and choose a folder containing source code to create `SOURCE_PORTING_PLAN.md`.
 8. Select **Check Android build readiness**, choose the generated Android project folder, and optionally choose your Android SDK folder if it is not configured in environment variables.
 9. Select **Connect GitHub** and approve FoxWin in GitHub to link your account for this session.
-10. Select **Choose repository** to load repositories (including private ones), or **Create repository** to create a new private repository inside FoxWin. Confirm the creation prompt. Project files are not uploaded yet.
+10. Select **Choose repository** to load repositories (including private ones), or **Create repository** to create a new private repository inside FoxWin.
+11. Select **Upload Android project**, choose the generated Android project folder (for example `D:\\FoxWinInstaller\\sonic4-1_android`), and confirm the upload. FoxWin uploads `sonic4-1_android.zip`; this automatically starts the cloud APK build.
+12. Open the repository's **Actions** tab to monitor the build. When successful, open the run and download the `FoxWin-Android-Debug-APK` artifact.
 
 ## Android build requirements
 
@@ -93,7 +97,8 @@ tests/
 7. Source-level porting helpers. **(Complete)**
 8. Android build prerequisite checker. **(Complete)**
 9. GitHub Device Flow sign-in. **(Complete)**
-10. Private GitHub repository support and in-app repository creation. **(Current)**
+10. Private GitHub repository support and in-app repository creation. **(Complete)**
+11. In-app Android project upload and GitHub Actions APK build. **(Current)**
 
 ## License
 
