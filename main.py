@@ -16,6 +16,7 @@ from core.port_workspace import PortWorkspaceBuilder
 from core.android_project import AndroidProjectGenerator
 from core.game_porting import GamePortingAnalyzer
 from core.source_porting import SourcePortingAssistant
+from core.android_build_assistant import AndroidBuildAssistant
 
 
 class FoxWinWindow(QMainWindow):
@@ -30,6 +31,7 @@ class FoxWinWindow(QMainWindow):
         self.android_generator = AndroidProjectGenerator()
         self.game_analyzer = GamePortingAnalyzer()
         self.source_assistant = SourcePortingAssistant()
+        self.build_assistant = AndroidBuildAssistant()
         self.current_path: str | None = None
         self._build_ui()
 
@@ -88,6 +90,14 @@ class FoxWinWindow(QMainWindow):
         actions.addWidget(self.source_report_button)
         actions.addWidget(self.file_label, 1)
         panel_layout.addLayout(actions)
+
+        build_actions = QHBoxLayout()
+        self.build_check_button = QPushButton('Check Android build readiness')
+        self.build_check_button.clicked.connect(self.check_android_build_readiness)
+        self.build_check_button.setStyleSheet('QPushButton { background: #20d6b0; color: #061521; border: 0; border-radius: 8px; padding: 10px 14px; font-weight: 700; } QPushButton:hover { background: #65ebcd; }')
+        build_actions.addWidget(self.build_check_button)
+        build_actions.addStretch(1)
+        panel_layout.addLayout(build_actions)
 
         self.summary = QLabel("Open a .xap, .appx, or .msix package to begin.")
         self.summary.setWordWrap(True)
@@ -295,6 +305,30 @@ class FoxWinWindow(QMainWindow):
             self, "Source analysis complete",
             "Saved SOURCE_PORTING_PLAN.md in the selected source folder."
         )
+
+    def check_android_build_readiness(self) -> None:
+        import os
+        project = QFileDialog.getExistingDirectory(self, 'Select the generated Android project folder', str(Path.home()))
+        if not project:
+            return
+        sdk = None
+        sdk_env = os.environ.get('ANDROID_SDK_ROOT') or os.environ.get('ANDROID_HOME')
+        if not sdk_env or not Path(sdk_env).is_dir():
+            sdk = QFileDialog.getExistingDirectory(self, 'Optional: select your Android SDK folder (Cancel if you do not have one)', 'D:/Android/Sdk')
+            if not sdk:
+                sdk = None
+        try:
+            report = self.build_assistant.analyze(project, sdk_path=sdk)
+            report_path = self.build_assistant.write_report(report)
+        except (OSError, ValueError) as exc:
+            QMessageBox.warning(self, 'Build readiness check failed', str(exc))
+            return
+        rows = [('Android project', str(report.project)), ('Overall status', 'READY TO ATTEMPT A BUILD' if report.ready else 'NOT READY — requirements are missing')]
+        rows.extend((item.name + ' [' + item.status + ']', item.details) for item in report.checks)
+        rows.append(('Report saved', str(report_path)))
+        self.summary.setText('Build prerequisites appear present. No APK was built.' if report.ready else str(len(report.blockers)) + ' build requirement(s) missing. No APK was built.')
+        self._show_rows(rows)
+        QMessageBox.information(self, 'Build readiness check complete', 'Saved BUILD_READINESS_REPORT.md.\n\n' + ('Basic prerequisites appear present.' if report.ready else str(len(report.blockers)) + ' requirement(s) are missing.') + ' FoxWin did not run Gradle, install tools, or create an APK.')
 
     def create_porting_workspace(self) -> None:
         if not self.current_path:
