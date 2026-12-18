@@ -489,18 +489,32 @@ class GitHubUploadAndroidProjectWorker(QThread):
             with urllib.request.urlopen(workflow_request, timeout=45) as response:
                 json.loads(response.read().decode("utf-8"))
 
-            # Upload the ZIP after the workflow exists. Its path alone triggers the build.
+            # Refresh again if project compression took long enough for expiry.
+            headers["Authorization"] = f"Bearer {self.session.get_access_token()}"
+
+            # Upload or replace the ZIP after the workflow exists.
             remote_path = urllib.parse.quote("sonic4-1_android.zip", safe="")
             url = f"{GITHUB_API_URL}/repos/{api_path}/contents/{remote_path}"
+            archive_sha = None
+            existing_request = urllib.request.Request(
+                f"{url}?ref={urllib.parse.quote(self.branch, safe='')}", headers=headers
+            )
+            try:
+                with urllib.request.urlopen(existing_request, timeout=30) as response:
+                    archive_sha = json.loads(response.read().decode("utf-8")).get("sha")
+            except urllib.error.HTTPError as exc:
+                if exc.code != 404:
+                    raise
+            archive_payload = {
+                "message": "Upload Android project from FoxWin Installer",
+                "content": base64.b64encode(archive_bytes).decode("ascii"),
+                "branch": self.branch,
+            }
+            if archive_sha:
+                archive_payload["sha"] = archive_sha
             request = urllib.request.Request(
-                url,
-                data=json.dumps({
-                    "message": "Upload Android project from FoxWin Installer",
-                    "content": base64.b64encode(archive_bytes).decode("ascii"),
-                    "branch": self.branch,
-                }).encode("utf-8"),
-                headers=headers,
-                method="PUT",
+                url, data=json.dumps(archive_payload).encode("utf-8"),
+                headers=headers, method="PUT",
             )
             with urllib.request.urlopen(request, timeout=90) as response:
                 result = json.loads(response.read().decode("utf-8"))
@@ -521,11 +535,9 @@ class GitHubUploadAndroidProjectWorker(QThread):
                 detail = ""
             if exc.code == 401:
                 message = (
-                    "GitHub rejected the session token (Bad credentials). "
-                    "This FoxWin OAuth app is configured to issue expiring user tokens, "
-                    "but FoxWin cannot safely refresh them without a confidential client secret. "
-                    "In GitHub Developer settings, open the FoxWin OAuth App and turn OFF "
-                    "'Expire user access tokens'. Then disconnect and reconnect FoxWin."
+                    "GitHub rejected the current access token (HTTP 401). "
+                    "FoxWin supports OAuth refresh tokens. Disconnect and reconnect GitHub "
+                    "if this session was created by an older FoxWin version or GitHub revoked it."
                 )
             elif exc.code == 403:
                 message = "GitHub denied uploading to this repository. Check that your account has write access and FoxWin's repo permission is approved."
